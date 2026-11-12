@@ -10,6 +10,7 @@ import assert from "node:assert/strict";
 import { before, test } from "node:test";
 import { resume } from "./resume-entry.ts";
 import { compile, type THandlers } from "./runtime.ts";
+import { EDGE_CHOOSE } from "./runtime-graph.ts";
 import { buildFixture } from "./test-helpers/build.ts";
 import { mount } from "./test-helpers/dom.ts";
 import { renderSsr } from "./test-helpers/ssr.ts";
@@ -113,8 +114,9 @@ test("개수 `@for`의 행이 줄면 떠난 행의 식 인스턴스로 가는 �
     const { runtimeGraph, exprInstances } = inst;
     let count = 0;
     for (let node = 0; node < exprInstances.entries.length; node++) {
-      for (const edge of runtimeGraph.incomingEdgesOfNode(node) ?? []) {
-        if (runtimeGraph.labelOfEdge(edge) >= 0) {
+      const incoming = runtimeGraph.incomingOf(node, EDGE_CHOOSE) ?? [];
+      for (let i = 0; i < incoming.length; i += 2) {
+        if (incoming[i + 1] >= 0) {
           count++;
         }
       }

@@ -6,7 +6,6 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { LABEL_THEN } from "./runtime-graph.ts";
 import { EXPR_ADD, EXPR_LOAD_SMALL_INT, EXPR_LOAD_VAR, EXPR_MUL } from "./expr-opcode.ts";
 import { createLeafStoreSubject } from "./leaf-store.ts";
 import { Pool } from "./pool-allocator.ts";
@@ -21,6 +20,7 @@ import {
   THEN_INDEX,
   type TRegion,
 } from "./region.ts";
+import { EDGE_CHOOSE, LABEL_THEN } from "./runtime-graph.ts";
 import { STORE } from "./scope.ts";
 import type { TScopeParentPool } from "./scope-uid.ts";
 import { mount } from "./test-helpers/dom.ts"; // jsdom 전역 document 주입
@@ -60,7 +60,7 @@ const setup = () => {
   exprs.bindResultLeaf(exprInstanceIndex, 2);
   exprs.subscribeInputs(exprInstanceIndex);
   addExprInstanceToBranch(thenBranch, exprInstanceIndex);
-  exprs.graph.addEdge(cond, exprInstanceIndex, LABEL_THEN);
+  exprs.graph.addEdge(cond, exprInstanceIndex, EDGE_CHOOSE, LABEL_THEN);
   const show = () => activateIf(store, exprs, regionPool, branchPool, regionIndex, THEN_INDEX);
   // 조건을 false로 바꾸고 가지를 뗀다. 테스트에는 조건 leaf를 구독해 가지를 바꾸는 region 구독이 없어 직접 뗀다.
   const hide = () => {

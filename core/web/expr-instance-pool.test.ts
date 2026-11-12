@@ -6,10 +6,10 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { LABEL_THEN } from "./runtime-graph.ts";
 import { type ExprInstancePool, NOT_SHARED } from "./expr-layer.ts";
 import { EXPR_ADD, EXPR_LOAD_VAR, EXPR_MUL, EXPR_SUB } from "./expr-opcode.ts";
 import { createLeafStoreSubject } from "./leaf-store.ts";
+import { EDGE_CHOOSE, EDGE_INPUT, LABEL_THEN } from "./runtime-graph.ts";
 import { STORE } from "./scope.ts";
 import { exprPoolOf } from "./test-helpers/expr-pool.ts";
 
@@ -63,16 +63,17 @@ const rest = (
   pool.retainByBranch(cond);
   pool.evaluate(cond);
   pool.subscribeInputs(cond);
-  pool.graph.addEdge(cond, exprInstanceIndex, LABEL_THEN);
+  pool.graph.addEdge(cond, exprInstanceIndex, EDGE_CHOOSE, LABEL_THEN);
   return () => store.set(condLeaf, true);
 };
 
 test("create는 가지도 식도 붙들지 않은 인스턴스를 만든다", () => {
   const fixture = sum();
   const pool = poolOf(fixture.store, [fixture.expr]);
-  const instance = pool.pool.entries[pool.create(0, fixture.pairs, SCOPE_UID)];
+  const exprInstanceIndex = pool.create(0, fixture.pairs, SCOPE_UID);
+  const instance = pool.pool.entries[exprInstanceIndex];
   assert.equal(instance.heldByBranchCount, 0);
-  assert.equal(instance.outputInstances, null);
+  assert.equal(pool.graph.outgoingOf(exprInstanceIndex, EDGE_INPUT), undefined, "이 값을 읽는 식이 없다");
   assert.equal(instance.scopeUid, SCOPE_UID);
 });
 
@@ -134,14 +135,14 @@ test("pendingVarMask가 이미 0이 아닌 식 인스턴스는 push가 다시 �
   const { pool, exprInstanceIndex, store } = build(sum());
   pool.subscribeInputs(exprInstanceIndex);
   rest(pool, store, exprInstanceIndex);
-  // pull은 목록에 든 식 인스턴스마다 incoming edge를 본다. 그 횟수로 목록에 들었는지 본다.
-  const { incomingEdgesOfNode } = pool.graph;
+  // pull은 목록에 든 식 인스턴스마다 incoming 고르기 간선을 본다. 그 횟수로 목록에 들었는지 본다.
+  const { incomingOf } = pool.graph;
   let looks = 0;
-  pool.graph.incomingEdgesOfNode = (node) => {
-    if (node === exprInstanceIndex) {
+  pool.graph.incomingOf = (node, kind) => {
+    if (node === exprInstanceIndex && kind === EDGE_CHOOSE) {
       looks++;
     }
-    return incomingEdgesOfNode(node);
+    return incomingOf(node, kind);
   };
   store.set(0, 10);
   assert.notEqual(looks, 0, "마스크가 0이던 첫 flush에는 목록에 든다");
@@ -212,7 +213,7 @@ test("구독을 건 채로 release해도 구독이 풀려 반납된 결과 leaf�
 test("가지가 놓아도 식이 읽고 있으면 반납하지 않는다", () => {
   const { pool, exprInstanceIndex, pairs } = build(sum());
   const output = pool.create(0, pairs, SCOPE_UID);
-  pool.retainByExpr(exprInstanceIndex, output);
+  pool.retainByExpr(exprInstanceIndex, output, 0);
 
   pool.releaseByBranch(exprInstanceIndex);
 
@@ -222,9 +223,9 @@ test("가지가 놓아도 식이 읽고 있으면 반납하지 않는다", () =>
 test("식이 놓아도 가지가 들고 있으면 반납하지 않는다", () => {
   const { pool, exprInstanceIndex, pairs } = build(sum());
   const output = pool.create(0, pairs, SCOPE_UID);
-  pool.retainByExpr(exprInstanceIndex, output);
+  pool.retainByExpr(exprInstanceIndex, output, 0);
 
-  pool.releaseByExpr(exprInstanceIndex, output);
+  pool.releaseByExpr(exprInstanceIndex, output, 0);
 
   assert.deepEqual(pool.pool.free, []);
 });
@@ -232,10 +233,10 @@ test("식이 놓아도 가지가 들고 있으면 반납하지 않는다", () =>
 test("가지와 식이 모두 놓으면 결과 leaf와 풀 번호를 반납한다", () => {
   const { pool, exprInstanceIndex, store, pairs } = build(sum());
   const output = pool.create(0, pairs, SCOPE_UID);
-  pool.retainByExpr(exprInstanceIndex, output);
+  pool.retainByExpr(exprInstanceIndex, output, 0);
 
   pool.releaseByBranch(exprInstanceIndex);
-  pool.releaseByExpr(exprInstanceIndex, output);
+  pool.releaseByExpr(exprInstanceIndex, output, 0);
 
   assert.deepEqual(pool.pool.free, [exprInstanceIndex]);
   assert.equal(store.alloc([9]), 2, "결과 leaf가 반납되어 다시 쓰인다");

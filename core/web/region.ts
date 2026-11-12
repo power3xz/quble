@@ -1,4 +1,5 @@
 import type { Pool } from "./pool-allocator.ts";
+import { EDGE_CHOOSE, type TEdgeKind } from "./runtime-graph.ts";
 import type { TScopeParentPool } from "./scope-uid.ts";
 
 // Region - 노드가 붙었다/떼였다 하는 경계. @if(then/else 중 하나만 보임)와 @for(회차 전부 보임)
@@ -35,7 +36,7 @@ export type Store = {
 export type TExprInstanceLayer = {
   recountPending: (exprInstanceIndex: number) => void;
   releaseByBranch: (exprInstanceIndex: number) => void;
-  graph: { removeEdge: (startNode: number, endNode: number, label: number) => void };
+  graph: { removeEdge: (startNode: number, endNode: number, kind: TEdgeKind, value: number) => void };
 };
 
 export type TBranch = {
@@ -425,7 +426,7 @@ const freeBranchTree = (
     const { edgeStartNode, edgeLabel } = branch;
     for (const exprInstanceIndex of branch.exprInstanceIndices) {
       if (edgeStartNode !== NO_EDGE_START) {
-        exprs.graph.removeEdge(edgeStartNode, exprInstanceIndex, edgeLabel);
+        exprs.graph.removeEdge(edgeStartNode, exprInstanceIndex, EDGE_CHOOSE, edgeLabel);
       }
       exprs.releaseByBranch(exprInstanceIndex);
     }

@@ -5,9 +5,9 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { LABEL_ELSE, LABEL_THEN } from "./runtime-graph.ts";
 import { EXPR_LOAD_SMALL_INT, EXPR_LOAD_VAR, EXPR_MUL } from "./expr-opcode.ts";
 import { createLeafStoreSubject } from "./leaf-store.ts";
+import { EDGE_CHOOSE, LABEL_ELSE, LABEL_THEN } from "./runtime-graph.ts";
 import { STORE } from "./scope.ts";
 import { exprPoolOf } from "./test-helpers/expr-pool.ts";
 
@@ -43,7 +43,7 @@ test("label then인 incoming edge의 시작점이 false가 되면 끝점을 평�
   const { store, exprs, make } = setup([true, 1]);
   const c = make(COND_EXPR, C);
   const x = make(TIMES_TEN_EXPR, V);
-  exprs.graph.addEdge(c.exprInstanceIndex, x.exprInstanceIndex, LABEL_THEN);
+  exprs.graph.addEdge(c.exprInstanceIndex, x.exprInstanceIndex, EDGE_CHOOSE, LABEL_THEN);
 
   store.batch(() => {
     store.set(C, false);
@@ -60,7 +60,7 @@ test("label then인 incoming edge의 시작점이 true로 남으면 끝점을 �
   const { store, exprs, make } = setup([true, 1]);
   const c = make(COND_EXPR, C);
   const x = make(TIMES_TEN_EXPR, V);
-  exprs.graph.addEdge(c.exprInstanceIndex, x.exprInstanceIndex, LABEL_THEN);
+  exprs.graph.addEdge(c.exprInstanceIndex, x.exprInstanceIndex, EDGE_CHOOSE, LABEL_THEN);
 
   store.set(V, 2);
 
@@ -73,7 +73,7 @@ test("label else인 incoming edge의 시작점이 true가 되면 끝점을 평�
   const { store, exprs, make } = setup([false, 1]);
   const c = make(COND_EXPR, C);
   const x = make(TIMES_TEN_EXPR, V);
-  exprs.graph.addEdge(c.exprInstanceIndex, x.exprInstanceIndex, LABEL_ELSE);
+  exprs.graph.addEdge(c.exprInstanceIndex, x.exprInstanceIndex, EDGE_CHOOSE, LABEL_ELSE);
 
   store.batch(() => {
     store.set(C, true);
@@ -91,8 +91,8 @@ test("label이 행 k인 incoming edge는 k < 시작점의 값일 때만 끝점�
   const row1 = make(TIMES_TEN_EXPR, V);
   const row2 = make(TIMES_TEN_EXPR, V);
   // label 1과 2는 행 번호다. 행 k의 식 인스턴스는 k < n일 때 평가한다.
-  exprs.graph.addEdge(n.exprInstanceIndex, row1.exprInstanceIndex, 1);
-  exprs.graph.addEdge(n.exprInstanceIndex, row2.exprInstanceIndex, 2);
+  exprs.graph.addEdge(n.exprInstanceIndex, row1.exprInstanceIndex, EDGE_CHOOSE, 1);
+  exprs.graph.addEdge(n.exprInstanceIndex, row2.exprInstanceIndex, EDGE_CHOOSE, 2);
 
   store.batch(() => {
     store.set(N, 2);
@@ -111,8 +111,8 @@ test("바깥 조건이 false면 안쪽 조건이 true로 남아 있어도 안쪽
   const c1 = make(COND_EXPR, C1);
   const c2 = make(COND_EXPR, C2);
   const x = make(TIMES_TEN_EXPR, V);
-  exprs.graph.addEdge(c1.exprInstanceIndex, c2.exprInstanceIndex, LABEL_THEN);
-  exprs.graph.addEdge(c2.exprInstanceIndex, x.exprInstanceIndex, LABEL_THEN);
+  exprs.graph.addEdge(c1.exprInstanceIndex, c2.exprInstanceIndex, EDGE_CHOOSE, LABEL_THEN);
+  exprs.graph.addEdge(c2.exprInstanceIndex, x.exprInstanceIndex, EDGE_CHOOSE, LABEL_THEN);
 
   store.batch(() => {
     store.set(C1, false);
@@ -129,7 +129,7 @@ test("평가하지 않은 식 인스턴스는 pendingVarMask를 남기고, 조�
   const { store, exprs, make } = setup([true, 1]);
   const c = make(COND_EXPR, C);
   const x = make(TIMES_TEN_EXPR, V);
-  exprs.graph.addEdge(c.exprInstanceIndex, x.exprInstanceIndex, LABEL_THEN);
+  exprs.graph.addEdge(c.exprInstanceIndex, x.exprInstanceIndex, EDGE_CHOOSE, LABEL_THEN);
   assert.equal(exprs.pool.entries[x.exprInstanceIndex].pendingVarMask, 0);
 
   store.batch(() => {
@@ -161,8 +161,8 @@ test("recountPending은 incoming edge의 시작점을 먼저 평가하고 그 �
   const c1 = make(COND_EXPR, C1);
   const c2 = make(COND_EXPR, C2);
   const x = make(TIMES_TEN_EXPR, V);
-  exprs.graph.addEdge(c1.exprInstanceIndex, c2.exprInstanceIndex, LABEL_THEN);
-  exprs.graph.addEdge(c2.exprInstanceIndex, x.exprInstanceIndex, LABEL_THEN);
+  exprs.graph.addEdge(c1.exprInstanceIndex, c2.exprInstanceIndex, EDGE_CHOOSE, LABEL_THEN);
+  exprs.graph.addEdge(c2.exprInstanceIndex, x.exprInstanceIndex, EDGE_CHOOSE, LABEL_THEN);
   store.batch(() => {
     store.set(C1, false);
     store.set(C2, false);
@@ -187,8 +187,8 @@ test("incoming labeled edge가 둘이면 그중 하나만 맞아도 끝점을 �
   const x = make(TIMES_TEN_EXPR, V);
   // c1 아래 가지와 c2 아래 가지가 x를 함께 가진다. 가지마다 heldByBranchCount 하나와 간선 하나다.
   exprs.retainByBranch(x.exprInstanceIndex);
-  exprs.graph.addEdge(c1.exprInstanceIndex, x.exprInstanceIndex, LABEL_THEN);
-  exprs.graph.addEdge(c2.exprInstanceIndex, x.exprInstanceIndex, LABEL_THEN);
+  exprs.graph.addEdge(c1.exprInstanceIndex, x.exprInstanceIndex, EDGE_CHOOSE, LABEL_THEN);
+  exprs.graph.addEdge(c2.exprInstanceIndex, x.exprInstanceIndex, EDGE_CHOOSE, LABEL_THEN);
 
   store.batch(() => {
     store.set(C1, false);
@@ -206,7 +206,7 @@ test("조건 없는 가지가 함께 가진 식 인스턴스는 incoming labeled
   const c = make(COND_EXPR, C);
   const x = make(TIMES_TEN_EXPR, V);
   exprs.retainByBranch(x.exprInstanceIndex);
-  exprs.graph.addEdge(c.exprInstanceIndex, x.exprInstanceIndex, LABEL_THEN);
+  exprs.graph.addEdge(c.exprInstanceIndex, x.exprInstanceIndex, EDGE_CHOOSE, LABEL_THEN);
 
   store.batch(() => {
     store.set(C, false);
@@ -223,7 +223,7 @@ test("조건 없는 가지가 식 인스턴스를 놓으면 그다음부터는 i
   const c = make(COND_EXPR, C);
   const x = make(TIMES_TEN_EXPR, V);
   exprs.retainByBranch(x.exprInstanceIndex);
-  exprs.graph.addEdge(c.exprInstanceIndex, x.exprInstanceIndex, LABEL_THEN);
+  exprs.graph.addEdge(c.exprInstanceIndex, x.exprInstanceIndex, EDGE_CHOOSE, LABEL_THEN);
   store.batch(() => {
     store.set(C, false);
     store.set(V, 2);

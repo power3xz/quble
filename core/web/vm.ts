@@ -37,7 +37,6 @@ import {
 } from "./decode.ts";
 import { ATTRS, DOM_EVENTS, setAttributeSafely } from "./dom-tables.ts";
 import { ExprEvaluator } from "./expr-eval.ts";
-import { LABEL_ELSE, LABEL_THEN } from "./runtime-graph.ts";
 import { ExprInstancePool, NOT_SHARED } from "./expr-layer.ts";
 import { exprLevelsOf } from "./expr-level.ts";
 import { createLeafStoreSubject, type LeafStoreSubject as TLeafStoreSubject } from "./leaf-store.ts";
@@ -68,6 +67,7 @@ import {
   type TRegion,
   truncateFor,
 } from "./region.ts";
+import { EDGE_CHOOSE, LABEL_ELSE, LABEL_THEN } from "./runtime-graph.ts";
 import { CONST, RAW, STORE, slotKind, slotRef, type TScope } from "./scope.ts";
 import { NO_PARENT_SCOPE_UID, type TScopeParentPool } from "./scope-uid.ts";
 import { type TUpdateMode, updateRoot } from "./update.ts";
@@ -1545,7 +1545,7 @@ export class VM {
     addExprInstanceToBranch(branch, exprInstanceIndex);
     // 가지에 간선의 시작점이 있으면 그 시작점에서 이 식 인스턴스로 간선을 건다. 가지가 없어질 때 freeBranchTree가 지운다.
     if (branch.edgeStartNode !== NO_EDGE_START) {
-      exprInstancePool.graph.addEdge(branch.edgeStartNode, exprInstanceIndex, branch.edgeLabel);
+      exprInstancePool.graph.addEdge(branch.edgeStartNode, exprInstanceIndex, EDGE_CHOOSE, branch.edgeLabel);
     }
     return { exprInstanceIndex, value };
   };
