@@ -7,7 +7,7 @@
 
 import { FV_CONST, FV_EXPR, type TExprInputs, type TRef } from "./decode.ts";
 import { type ExprEvaluator, NO_INPUT_VALUES, SKIP_NOTHING } from "./expr-eval.ts";
-import { ExprGraph, LABEL_ELSE, LABEL_THEN, type TEdgeId } from "./expr-graph.ts";
+import { LABEL_ELSE, LABEL_THEN, RuntimeGraph, type TEdgeId } from "./runtime-graph.ts";
 import { buildSkipPastOpsOfVars, type TExprSkipTable } from "./expr-skip-table.ts";
 import type { LeafStoreSubject } from "./leaf-store.ts";
 import { Pool } from "./pool-allocator.ts";
@@ -99,7 +99,7 @@ export class ExprInstancePool {
   // runPartial이 다시 세며 실행한 읽기 명령을 모으는 배열. 셀 때마다 배열을 만들지 않고 비우며 재사용한다.
   private partialReads: number[] = [];
   // 식 인스턴스 사이의 간선. 노드 번호는 식 인스턴스 번호다. pull이 incoming labeled edge로 평가할지 정한다.
-  readonly graph = new ExprGraph();
+  readonly graph = new RuntimeGraph();
   // flush 하나나 recountPending 하나에서 값이 바뀐 결과 leaf. 요청이 재귀로 평가하는 식 인스턴스도 여기에 더한다.
   // 둘 밖에서는 null이다.
   private changedResultLeaves: number[] | null = null;

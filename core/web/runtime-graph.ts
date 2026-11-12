@@ -15,7 +15,7 @@ export const LABEL_ELSE = -2;
 
 export type TEdgeId = number & { readonly __edgeId: unique symbol };
 
-export class ExprGraph {
+export class RuntimeGraph {
   // 간선 표. 간선 번호를 인덱스로 하는 배열 셋이다.
   private edgeIds = new IdPool<TEdgeId>();
   private startNodes: number[] = [];

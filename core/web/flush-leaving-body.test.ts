@@ -110,11 +110,11 @@ test("개수 `@for`의 행이 줄면 떠난 행의 식 인스턴스로 가는 �
   const { inst, shrink } = instantiate({ i: 0 });
   // 행 k의 간선은 label이 k(0 이상)다. 행 셋이 식 인스턴스를 하나씩 가진다.
   const rowEdges = () => {
-    const { exprGraph, exprInstances } = inst;
+    const { runtimeGraph, exprInstances } = inst;
     let count = 0;
     for (let node = 0; node < exprInstances.entries.length; node++) {
-      for (const edge of exprGraph.incomingEdgesOfNode(node) ?? []) {
-        if (exprGraph.labelOfEdge(edge) >= 0) {
+      for (const edge of runtimeGraph.incomingEdgesOfNode(node) ?? []) {
+        if (runtimeGraph.labelOfEdge(edge) >= 0) {
           count++;
         }
       }

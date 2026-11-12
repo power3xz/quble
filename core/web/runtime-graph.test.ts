@@ -5,18 +5,18 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ExprGraph, LABEL_ELSE, LABEL_THEN } from "./expr-graph.ts";
+import { RuntimeGraph, LABEL_ELSE, LABEL_THEN } from "./runtime-graph.ts";
 
 // 노드의 incoming edge를 [시작점, label] 목록으로 읽는다. 간선이 없으면 undefined다.
-const incomingOf = (graph: ExprGraph, node: number) =>
+const incomingOf = (graph: RuntimeGraph, node: number) =>
   graph.incomingEdgesOfNode(node)?.map((edge) => [graph.startNodeOfEdge(edge), graph.labelOfEdge(edge)]);
 
 // 노드의 outgoing edge를 [끝점, label] 목록으로 읽는다. 간선이 없으면 undefined다.
-const outgoingOf = (graph: ExprGraph, node: number) =>
+const outgoingOf = (graph: RuntimeGraph, node: number) =>
   graph.outgoingEdgesOfNode(node)?.map((edge) => [graph.endNodeOfEdge(edge), graph.labelOfEdge(edge)]);
 
 test("간선을 더하면 끝점의 incoming edge와 시작점의 outgoing edge가 같은 간선을 가리킨다", () => {
-  const graph = new ExprGraph();
+  const graph = new RuntimeGraph();
   graph.addEdge(0, 1, LABEL_THEN);
 
   assert.deepEqual(graph.incomingEdgesOfNode(1), graph.outgoingEdgesOfNode(0));
@@ -27,7 +27,7 @@ test("간선을 더하면 끝점의 incoming edge와 시작점의 outgoing edge�
 });
 
 test("간선을 지우면 그 간선만 끝점의 incoming edge와 시작점의 outgoing edge에서 빠진다", () => {
-  const graph = new ExprGraph();
+  const graph = new RuntimeGraph();
   graph.addEdge(0, 1, LABEL_THEN);
   graph.addEdge(2, 1, LABEL_ELSE);
   graph.addEdge(0, 3, LABEL_THEN);
@@ -48,7 +48,7 @@ test("간선을 지우면 그 간선만 끝점의 incoming edge와 시작점의 
 
 test("시작점과 끝점이 같은 간선이 둘이면 label이 같은 간선만 지운다", () => {
   // `@if (c) { ${x} } @else { ${x} }`에서 두 가지가 x를 공유하면 c -> x 간선이 then과 else로 둘이다.
-  const graph = new ExprGraph();
+  const graph = new RuntimeGraph();
   graph.addEdge(0, 1, LABEL_THEN);
   graph.addEdge(0, 1, LABEL_ELSE);
   assert.deepEqual(incomingOf(graph, 1), [
@@ -63,7 +63,7 @@ test("시작점과 끝점이 같은 간선이 둘이면 label이 같은 간선�
 });
 
 test("노드의 마지막 간선을 지우면 그 노드의 간선 목록이 undefined가 된다", () => {
-  const graph = new ExprGraph();
+  const graph = new RuntimeGraph();
   graph.addEdge(0, 1, LABEL_THEN);
   assert.deepEqual(incomingOf(graph, 1), [[0, LABEL_THEN]]);
 

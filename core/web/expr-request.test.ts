@@ -5,7 +5,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { LABEL_ELSE, LABEL_THEN } from "./expr-graph.ts";
+import { LABEL_ELSE, LABEL_THEN } from "./runtime-graph.ts";
 import { EXPR_LOAD_SMALL_INT, EXPR_LOAD_VAR, EXPR_MUL } from "./expr-opcode.ts";
 import { createLeafStoreSubject } from "./leaf-store.ts";
 import { STORE } from "./scope.ts";

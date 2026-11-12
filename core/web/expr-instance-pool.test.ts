@@ -6,7 +6,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { LABEL_THEN } from "./expr-graph.ts";
+import { LABEL_THEN } from "./runtime-graph.ts";
 import { type ExprInstancePool, NOT_SHARED } from "./expr-layer.ts";
 import { EXPR_ADD, EXPR_LOAD_VAR, EXPR_MUL, EXPR_SUB } from "./expr-opcode.ts";
 import { createLeafStoreSubject } from "./leaf-store.ts";

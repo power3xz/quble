@@ -46,7 +46,7 @@ export type TBranch = {
   // 이 가지가 든 식 인스턴스 번호(표현식 층의 풀). 가지가 다시 붙을 때 쉬는 동안 바뀐 입력으로 세고, 가지가 없어질
   // 때 반납한다. 식이 없는 가지는 null이라 배열을 잡지 않는다.
   exprInstanceIndices: number[] | null;
-  // 이 가지가 실은 식 인스턴스마다 거는 incoming edge의 시작점(식 인스턴스 번호)과 label(expr-graph.ts). @if
+  // 이 가지가 실은 식 인스턴스마다 거는 incoming edge의 시작점(식 인스턴스 번호)과 label(runtime-graph.ts). @if
   // 가지는 조건 식 인스턴스와 then/else, 개수 @for의 행 k는 행 수 식 인스턴스와 k, 배열 @for의 행은 부모 가지의
   // 두 값이다. 시작점이 없으면 NO_EDGE_START라 간선을 걸지 않는다 - root, 그리고 본문에 식 인스턴스가 없어 IF나
   // FOR_COUNT_VAR로 컴파일된 가지다(BYTECODE.md #5.2).

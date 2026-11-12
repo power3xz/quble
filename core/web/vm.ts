@@ -37,7 +37,7 @@ import {
 } from "./decode.ts";
 import { ATTRS, DOM_EVENTS, setAttributeSafely } from "./dom-tables.ts";
 import { ExprEvaluator } from "./expr-eval.ts";
-import { LABEL_ELSE, LABEL_THEN } from "./expr-graph.ts";
+import { LABEL_ELSE, LABEL_THEN } from "./runtime-graph.ts";
 import { ExprInstancePool, NOT_SHARED } from "./expr-layer.ts";
 import { exprLevelsOf } from "./expr-level.ts";
 import { createLeafStoreSubject, type LeafStoreSubject as TLeafStoreSubject } from "./leaf-store.ts";
@@ -705,7 +705,7 @@ export class VM {
       scopeParentPool,
       arrayPool,
       exprInstances: exprInstancePool.pool,
-      exprGraph: exprInstancePool.graph,
+      runtimeGraph: exprInstancePool.graph,
       deriveSubscribers: exprInstancePool.deriveSubscribers,
       store,
       destroy,
