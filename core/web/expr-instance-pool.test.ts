@@ -209,6 +209,22 @@ test("낡음 표시가 남은 채 반납한 번호를 새 인스턴스가 재사
   assert.equal(pool.graph.isStale(reused), false);
 });
 
+test("활성 간선을 좁힌 채 반납한 번호를 새 인스턴스가 재사용하면 들어오는 간선이 모두 활성이다", () => {
+  // 삼항(입력 자리 cond 0, 참 갈래 1, 거짓 갈래 2)이 거짓 갈래를 골라 참 갈래의 간선을 꺼 둔 채 반납된 모양이다.
+  const COND_POSITION = 0;
+  const THEN_POSITION = 1;
+  const ELSE_POSITION = 2;
+  const { pool, exprInstanceIndex, pairs } = build(sum());
+  pool.graph.setActiveEdges(exprInstanceIndex, (1 << COND_POSITION) | (1 << ELSE_POSITION));
+  assert.equal(pool.graph.isEdgeActive(exprInstanceIndex, THEN_POSITION), false);
+  pool.releaseByBranch(exprInstanceIndex);
+
+  const reused = pool.create(0, pairs, SCOPE_UID);
+
+  assert.equal(reused, exprInstanceIndex, "풀 번호가 재사용된다");
+  assert.equal(pool.graph.isEdgeActive(reused, THEN_POSITION), true);
+});
+
 test("구독을 건 채로 release해도 구독이 풀려 반납된 결과 leaf를 건드리지 않는다", () => {
   const { pool, exprInstanceIndex, store } = build(sum());
   pool.subscribeInputs(exprInstanceIndex);

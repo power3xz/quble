@@ -1,8 +1,14 @@
 // 식 인스턴스 의존 그래프 - 노드는 식 인스턴스 번호다. 간선 A -> B는 B를 평가하기 전에 A를 먼저 확정해야 한다는
-// 뜻이다. 노드마다 간선 종류별로 incoming과 outgoing 목록을 두고, 목록에는 [상대 노드, 간선 값]을 나란히 담는다.
+// 뜻이다. 노드마다 간선 종류별로 incoming과 outgoing 목록을 두고, 목록에는 [상대 노드, label]을 나란히 담는다.
 //
-// label은 고르기를 나타낸다. `@if (c) { ${x} }`면 `[c] --(then)--> [x]`이고, flush의 pull은 c의 값이 then과 맞을
-// 때만 x를 평가한다.
+// label은 간선에 붙은 숫자이고 그 뜻은 간선 종류가 정한다. 그래프는 label을 저장하고 견주기만 한다.
+
+// 고르기 간선. label은 then/else(LABEL_THEN, LABEL_ELSE)나 개수 @for의 행 번호 k다. `@if (c) { ${x} }`면
+// `[c] --(then)--> [x]`이고, flush의 pull은 c의 값이 then과 맞을 때만 x를 평가한다.
+export const EDGE_CHOOSE = 0;
+// 값 입력 간선. label은 끝점 식에서 이 입력이 들어가는 입력 자리다.
+export const EDGE_INPUT = 1;
+export type TEdgeKind = typeof EDGE_CHOOSE | typeof EDGE_INPUT;
 
 // c가 truthy일 때 끝점을 평가한다.
 export const LABEL_THEN = -1;
@@ -10,30 +16,31 @@ export const LABEL_THEN = -1;
 export const LABEL_ELSE = -2;
 // 0 이상은 개수 @for의 행 번호 k다. k < c일 때 끝점을 평가한다.
 
-// 고르기 간선. 간선 값은 label이다.
-export const EDGE_CHOOSE = 0;
-// 값 입력 간선. 간선 값은 끝점의 입력 자리다.
-export const EDGE_INPUT = 1;
-export type TEdgeKind = typeof EDGE_CHOOSE | typeof EDGE_INPUT;
+// 들어오는 값 입력 간선이 모두 활성이다. 비트가 모두 켜진 값이다. 바깥에 내놓지 않는다 - "모두 활성"은 이 값과 노드의
+// 입력 자리를 모두 켠 비트(입력 자리 0, 1이면 0b11) 두 가지로 나타날 수 있어, 값을 견주면 틀린다. 판정은 isEdgeActive로만
+// 한다.
+const ALL_EDGES_ACTIVE = -1;
 
 export class RuntimeGraph {
-  // incoming[kind][node]은 [시작점, 값, 시작점, 값, ...], outgoing[kind][node]은 [끝점, 값, 끝점, 값, ...]이다. 간선이
-  // 없는 노드는 undefined다.
-  //   0 -> 1 (값 7), 2 -> 1 (값 8)이면 incoming[kind][1] = [0, 7, 2, 8], outgoing[kind][0] = [1, 7]
+  // incoming[kind][node]은 [시작점, label, 시작점, label, ...], outgoing[kind][node]은 [끝점, label, 끝점, label, ...]이다.
+  // 간선이 없는 노드는 undefined다.
+  //   0 -> 1 (label 7), 2 -> 1 (label 8)이면 incoming[kind][1] = [0, 7, 2, 8], outgoing[kind][0] = [1, 7]
   private incoming: Array<Array<number[] | undefined>> = [[], []];
   private outgoing: Array<Array<number[] | undefined>> = [[], []];
   // 노드 번호로 인덱싱한다. 한 번도 표시하지 않은 노드는 undefined다.
   private stale: boolean[] = [];
+  // 노드 번호로 인덱싱한다. 설정하지 않은 노드는 undefined다.
+  private activeEdges: number[] = [];
 
-  addEdge = (startNode: number, endNode: number, kind: TEdgeKind, value: number): void => {
-    addToList(this.outgoing[kind], startNode, endNode, value);
-    addToList(this.incoming[kind], endNode, startNode, value);
+  addEdge = (startNode: number, endNode: number, kind: TEdgeKind, label: number): void => {
+    addToList(this.outgoing[kind], startNode, endNode, label);
+    addToList(this.incoming[kind], endNode, startNode, label);
   };
 
-  // 양 끝, 종류, 값이 같은 간선 하나를 지운다.
-  removeEdge = (startNode: number, endNode: number, kind: TEdgeKind, value: number): void => {
-    removeFromList(this.incoming[kind], endNode, startNode, value);
-    removeFromList(this.outgoing[kind], startNode, endNode, value);
+  // 양 끝, 종류, label이 같은 간선 하나를 지운다.
+  removeEdge = (startNode: number, endNode: number, kind: TEdgeKind, label: number): void => {
+    removeFromList(this.incoming[kind], endNode, startNode, label);
+    removeFromList(this.outgoing[kind], startNode, endNode, label);
   };
 
   incomingOf = (node: number, kind: TEdgeKind): readonly number[] | undefined => this.incoming[kind][node];
@@ -52,30 +59,49 @@ export class RuntimeGraph {
     this.stale[node] = false;
   };
 
+  // node로 들어오는 값 입력 간선 중 활성인 것을 label(입력 자리)의 비트로 정한다. 표시는 활성 간선으로만 올라간다.
+  // 간선마다 두지 않고 끝점에 두는 이유는 바꾸는 비용이다. 공유 cond가 뒤집혀 1000행의 삼항이 갈래를 바꿀 때, 간선마다
+  // 두면 공유 갈래 노드의 outgoing 목록(길이 1000)을 행마다 훑지만 끝점에 두면 행마다 숫자 하나만 쓴다.
+  //   삼항(입력 자리 cond 0, 참 갈래 1, 거짓 갈래 2)이 참 갈래를 고르면 0b011
+  setActiveEdges = (node: number, bits: number): void => {
+    this.activeEdges[node] = bits;
+  };
+
+  // node로 들어오는 값 입력 간선 중 label이 이것인 간선이 활성인가. 설정하지 않은 노드는 모두 활성이다.
+  isEdgeActive = (node: number, label: number): boolean =>
+    ((this.activeEdges[node] ?? ALL_EDGES_ACTIVE) & (1 << label)) !== 0;
+
+  // 설정을 지워 들어오는 간선을 모두 활성으로 되돌린다. 노드 번호를 반납하기 전에 호출해, 번호를 재사용한 노드가 옛
+  // 설정을 물려받지 않게 한다.
+  resetActiveEdges = (node: number): void => {
+    this.activeEdges[node] = ALL_EDGES_ACTIVE;
+  };
+
   clear = (): void => {
     for (let kind = 0; kind < this.incoming.length; kind++) {
       this.incoming[kind].length = 0;
       this.outgoing[kind].length = 0;
     }
     this.stale.length = 0;
+    this.activeEdges.length = 0;
   };
 }
 
-const addToList = (lists: Array<number[] | undefined>, node: number, otherNode: number, value: number): void => {
+const addToList = (lists: Array<number[] | undefined>, node: number, otherNode: number, label: number): void => {
   const list = lists[node];
   if (list === undefined) {
-    lists[node] = [otherNode, value];
+    lists[node] = [otherNode, label];
   } else {
-    list.push(otherNode, value);
+    list.push(otherNode, label);
   }
 };
 
-// 목록에서 [otherNode, value]를 빼고, 목록이 비면 undefined로 되돌린다. 뒤에서부터 찾는다 - 개수 @for는 행을 꼬리부터
+// 목록에서 [otherNode, label]을 빼고, 목록이 비면 undefined로 되돌린다. 뒤에서부터 찾는다 - 개수 @for는 행을 꼬리부터
 // 지우므로 지울 간선이 늘 목록 끝에 있어, 찾기와 splice가 바로 끝난다.
-const removeFromList = (lists: Array<number[] | undefined>, node: number, otherNode: number, value: number): void => {
+const removeFromList = (lists: Array<number[] | undefined>, node: number, otherNode: number, label: number): void => {
   const list = lists[node] as number[];
   for (let i = list.length - 2; i >= 0; i -= 2) {
-    if (list[i] === otherNode && list[i + 1] === value) {
+    if (list[i] === otherNode && list[i + 1] === label) {
       list.splice(i, 2);
       if (list.length === 0) {
         lists[node] = undefined;

@@ -40,17 +40,18 @@ export type TExprInstance = {
   // 계산 식이 셀 때 평가기에 넘기는 입력 값. inputValues[i]가 입력 자리 i에 연결한 입력 인스턴스의 값이다. 입력이 없거나
   // 아직 연결하기 전이면 NO_INPUT_VALUES다. 처음 셀 때 한 번 만들고 셀 때마다 자리를 덮어쓴다.
   inputValues: unknown[];
-  // 삼항이 지금 고른 갈래의 입력 자리(THEN_POSITION이나 ELSE_POSITION). 계산 식은 사용하지 않는다.
-  chosenPosition: number;
 };
 
 // 공유 맵에 없다는 뜻. 식 인스턴스 번호를 돌려주는 findShared가 쓴다.
 export const NOT_SHARED = -1;
 
-// 삼항의 입력 자리. 값 입력 간선의 값이 이 자리다.
+// 삼항의 입력 자리. 값 입력 간선의 label이 이 자리다.
 const COND_POSITION = 0;
 const THEN_POSITION = 1;
 const ELSE_POSITION = 2;
+// 삼항이 고른 갈래에 따라 그래프에 설정하는 활성 간선. cond는 늘 활성이다.
+const THEN_CHOSEN = (1 << COND_POSITION) | (1 << THEN_POSITION);
+const ELSE_CHOSEN = (1 << COND_POSITION) | (1 << ELSE_POSITION);
 
 // runExpr의 reads([leafIndex, 읽은 명령 위치, ...])에서 중복 없는 leafIndex 목록을 만든다. push로 채운 배열은 V8이
 // 늘어날 몫까지 잡아 두므로(원소 하나를 push하면 용량이 17) 길이만큼의 사본을 돌려준다.
@@ -129,7 +130,6 @@ export class ExprInstancePool {
       scopeUid,
       heldByBranchCount: 0,
       inputValues: NO_INPUT_VALUES,
-      chosenPosition: THEN_POSITION,
     };
     return this.pool.alloc(instance);
   };
@@ -309,10 +309,11 @@ export class ExprInstancePool {
     for (let i = 0; i < outgoing.length; i += 2) {
       const output = outgoing[i];
       const inputPosition = outgoing[i + 1];
-      const outputInstance = this.pool.entries[output];
-      if (!this.readsActively(outputInstance, inputPosition)) {
+      // 계산 식은 들어오는 간선이 모두 활성이고, 삼항은 cond와 지금 고른 갈래의 간선만 활성이다.
+      if (!this.graph.isEdgeActive(output, inputPosition)) {
         continue;
       }
+      const outputInstance = this.pool.entries[output];
       const alreadyMarked = this.needsRecount(output);
       if (outputInstance.cache !== null) {
         const table = this.evaluator.skipTable(outputInstance.globalExprIndex) as TExprSkipTable;
@@ -332,12 +333,9 @@ export class ExprInstancePool {
     }
   };
 
-  // 식 인스턴스(output)가 입력 자리(inputPosition)를 지금 읽는가. 계산 식은 입력을 늘 읽고, 삼항은 cond와 지금 고른
-  // 갈래만 읽는다.
-  private readsActively = (output: TExprInstance, inputPosition: number): boolean =>
-    this.exprInputs[output.globalExprIndex].kind !== "ternary" ||
-    inputPosition === COND_POSITION ||
-    inputPosition === output.chosenPosition;
+  // 삼항이 지금 고른 갈래의 입력 자리. 처음 세기 전에는 활성 간선을 설정하지 않아 참 갈래 자리다.
+  private chosenPositionOf = (exprInstanceIndex: number): number =>
+    this.graph.isEdgeActive(exprInstanceIndex, THEN_POSITION) ? THEN_POSITION : ELSE_POSITION;
 
   // 식을 다시 세어 값을 돌려주고 lastValue에 기록한다. store에 쓰지 않는다. 결과 leaf에는 늘 lastValue가 들어
   // 있으므로(처음 값은 evaluate가 센 값이다) 결과 leaf를 읽지 않고 lastValue로 바뀌었는지 가린다. 세기 전에
@@ -381,10 +379,10 @@ export class ExprInstancePool {
       return instance.lastValue;
     }
     if (exprInputs.kind === "ternary") {
-      const previousChosenPosition = instance.chosenPosition;
+      const previousChosenPosition = this.chosenPositionOf(exprInstanceIndex);
       const leavingLeaf = instance.readLeaves[previousChosenPosition];
       const value = this.evaluate(exprInstanceIndex);
-      if (instance.chosenPosition !== previousChosenPosition) {
+      if (this.chosenPositionOf(exprInstanceIndex) !== previousChosenPosition) {
         this.resubscribeBranchLeaf(exprInstanceIndex, leavingLeaf);
       }
       return value;
@@ -476,7 +474,7 @@ export class ExprInstancePool {
     const branchInstance = this.requestOrLinkOperand(exprInstanceIndex, branch, chosenPosition);
     const value = this.readOperand(instance, branch, branchInstance, chosenPosition);
     instance.readLeaves[chosenPosition === THEN_POSITION ? ELSE_POSITION : THEN_POSITION] = -1;
-    instance.chosenPosition = chosenPosition;
+    this.graph.setActiveEdges(exprInstanceIndex, cond ? THEN_CHOSEN : ELSE_CHOSEN);
     return value;
   };
 
@@ -660,8 +658,10 @@ export class ExprInstancePool {
     if (instance.resultLeaf !== undefined) {
       this.store.free(instance.resultLeaf, 1);
     }
-    // 쉬는 동안 낡음 표시가 남은 채 반납될 수 있다. 번호를 재사용한 새 인스턴스가 물려받지 않게 지운다.
+    // 쉬는 동안 낡음 표시가 남은 채 반납될 수 있고, 삼항은 활성 간선을 좁혀 두었다. 번호를 재사용한 새 인스턴스가
+    // 물려받지 않게 둘 다 되돌린다.
     this.graph.clearStale(exprInstanceIndex);
+    this.graph.resetActiveEdges(exprInstanceIndex);
     this.pool.release(exprInstanceIndex);
     // releaseByExpr가 이 목록에서 간선을 하나씩 빼므로, 지울 때마다 목록을 다시 읽어 끝 간선부터 놓는다.
     let incoming = this.graph.incomingOf(exprInstanceIndex, EDGE_INPUT);
@@ -825,9 +825,9 @@ export class ExprInstancePool {
   // 않고(`ok ? ok : x`), 두 갈래가 같은 leaf면 그대로 둔다.
   //   ok ? price : 0 에서 ok가 false -> true면 readLeaves [ok, -1, -1]이 [ok, price, -1]이 되어 price를 구독한다.
   private resubscribeBranchLeaf = (exprInstanceIndex: number, leavingLeaf: number): void => {
-    const { readLeaves, chosenPosition } = this.pool.entries[exprInstanceIndex];
+    const { readLeaves } = this.pool.entries[exprInstanceIndex];
     const condLeaf = readLeaves[COND_POSITION];
-    const chosenLeaf = readLeaves[chosenPosition];
+    const chosenLeaf = readLeaves[this.chosenPositionOf(exprInstanceIndex)];
     if (leavingLeaf >= 0 && leavingLeaf !== condLeaf && leavingLeaf !== chosenLeaf) {
       this.unsubscribeDerive(leavingLeaf, exprInstanceIndex);
     }
