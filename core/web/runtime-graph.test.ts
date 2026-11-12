@@ -71,6 +71,29 @@ test("노드의 마지막 간선을 지우면 그 노드의 목록이 undefined�
   assert.equal(graph.outgoingOf(0, EDGE_INPUT), undefined);
 });
 
+test("낡음 표시는 표시한 노드에만 켜지고 지우면 꺼진다", () => {
+  const graph = new RuntimeGraph();
+  graph.addEdge(0, 1, EDGE_INPUT, 0);
+
+  graph.markStale(1);
+  assert.equal(graph.isStale(1), true);
+  assert.equal(graph.isStale(0), false, "이어진 노드는 그대로다");
+
+  graph.clearStale(1);
+  assert.equal(graph.isStale(1), false);
+});
+
+test("clear하면 낡음 표시도 없어진다", () => {
+  const graph = new RuntimeGraph();
+  graph.addEdge(0, 1, EDGE_INPUT, 0);
+  graph.markStale(1);
+  assert.equal(graph.isStale(1), true);
+
+  graph.clear();
+
+  assert.equal(graph.isStale(1), false);
+});
+
 test("clear하면 모든 종류의 간선이 없어진다", () => {
   const graph = new RuntimeGraph();
   graph.addEdge(0, 1, EDGE_CHOOSE, LABEL_THEN);

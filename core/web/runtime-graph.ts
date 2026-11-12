@@ -22,6 +22,8 @@ export class RuntimeGraph {
   //   0 -> 1 (값 7), 2 -> 1 (값 8)이면 incoming[kind][1] = [0, 7, 2, 8], outgoing[kind][0] = [1, 7]
   private incoming: Array<Array<number[] | undefined>> = [[], []];
   private outgoing: Array<Array<number[] | undefined>> = [[], []];
+  // 노드 번호로 인덱싱한다. 한 번도 표시하지 않은 노드는 undefined다.
+  private stale: boolean[] = [];
 
   addEdge = (startNode: number, endNode: number, kind: TEdgeKind, value: number): void => {
     addToList(this.outgoing[kind], startNode, endNode, value);
@@ -38,11 +40,24 @@ export class RuntimeGraph {
 
   outgoingOf = (node: number, kind: TEdgeKind): readonly number[] | undefined => this.outgoing[kind][node];
 
+  // 노드의 값이 낡아 다시 세야 하는가. 노드 번호를 반납하기 전에 clearStale로 지워, 번호를 재사용한 노드가 옛 표시를
+  // 물려받지 않게 한다.
+  isStale = (node: number): boolean => this.stale[node] === true;
+
+  markStale = (node: number): void => {
+    this.stale[node] = true;
+  };
+
+  clearStale = (node: number): void => {
+    this.stale[node] = false;
+  };
+
   clear = (): void => {
     for (let kind = 0; kind < this.incoming.length; kind++) {
       this.incoming[kind].length = 0;
       this.outgoing[kind].length = 0;
     }
+    this.stale.length = 0;
   };
 }
 

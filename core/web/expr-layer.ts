@@ -40,14 +40,9 @@ export type TExprInstance = {
   // 계산 식이 셀 때 평가기에 넘기는 입력 값. inputValues[i]가 입력 자리 i에 연결한 입력 인스턴스의 값이다. 입력이 없거나
   // 아직 연결하기 전이면 NO_INPUT_VALUES다. 처음 셀 때 한 번 만들고 셀 때마다 자리를 덮어쓴다.
   inputValues: unknown[];
-  // 연결한 입력 인스턴스 중 다시 세야 할 것이 있다. markOutputInstances가 켜고, 셀 때 지운다.
-  inputMarked: boolean;
   // 삼항이 지금 고른 갈래의 입력 자리(THEN_POSITION이나 ELSE_POSITION). 계산 식은 사용하지 않는다.
   chosenPosition: number;
 };
-
-// 다시 셀 식 인스턴스인가 - 읽는 leaf가 바뀌었거나 연결한 입력 인스턴스 중 다시 세야 할 것이 있다.
-const needsRecount = (instance: TExprInstance): boolean => instance.pendingVarMask !== 0 || instance.inputMarked;
 
 // 공유 맵에 없다는 뜻. 식 인스턴스 번호를 돌려주는 findShared가 쓴다.
 export const NOT_SHARED = -1;
@@ -134,7 +129,6 @@ export class ExprInstancePool {
       scopeUid,
       heldByBranchCount: 0,
       inputValues: NO_INPUT_VALUES,
-      inputMarked: false,
       chosenPosition: THEN_POSITION,
     };
     return this.pool.alloc(instance);
@@ -212,7 +206,7 @@ export class ExprInstancePool {
         // 평가했으면 다시 셀 인스턴스가 아니다.
         if (graph.incomingOf(exprInstanceIndex, EDGE_CHOOSE) !== undefined) {
           this.request(exprInstanceIndex);
-        } else if (needsRecount(instance)) {
+        } else if (this.needsRecount(exprInstanceIndex)) {
           this.recount(exprInstanceIndex);
         }
       } catch (error) {
@@ -241,11 +235,16 @@ export class ExprInstancePool {
     ) {
       return false;
     }
-    if (needsRecount(instance)) {
+    if (this.needsRecount(exprInstanceIndex)) {
       this.recount(exprInstanceIndex);
     }
     return true;
   };
+
+  // 다시 셀 식 인스턴스인가 - 읽는 leaf가 바뀌었거나(pendingVarMask) 연결한 입력 인스턴스 중 다시 세야 할 것이 있다
+  // (그래프의 낡음 표시).
+  private needsRecount = (exprInstanceIndex: number): boolean =>
+    this.pool.entries[exprInstanceIndex].pendingVarMask !== 0 || this.graph.isStale(exprInstanceIndex);
 
   // incoming은 고르기 간선의 [시작점, label, ...]이다.
   private someEdgeChooses = (incoming: readonly number[]): boolean => {
@@ -276,7 +275,7 @@ export class ExprInstancePool {
   // 0이었으면 recountExprInstanceIndices에 넣고 그 값을 읽는 식 인스턴스로 표시를 올린다. 같은 leaf를 두 변수가
   // 읽으면(부모가 같은 칸을 두 prop으로 넘긴 경우) 두 비트를 켠다.
   //
-  // inputMarked만 켜져 있던 인스턴스(cache가 없는 식)도 마스크가 0이라 목록에 다시 든다. 셀 때 표시를 지우므로
+  // 낡음 표시만 켜져 있던 인스턴스(cache가 없는 식)도 마스크가 0이라 목록에 다시 든다. 셀 때 표시를 지우므로
   // 두 번 세지 않고, 위로 올리는 표시도 이미 표시된 인스턴스에서 멈춘다.
   private markChanged = (exprInstanceIndex: number, leafIndex: number): void => {
     const instance = this.pool.entries[exprInstanceIndex];
@@ -298,7 +297,7 @@ export class ExprInstancePool {
     }
   };
 
-  // 식 인스턴스의 값을 활성 간선으로 읽는 식 인스턴스에 inputMarked를 켜고, 그 인스턴스의 값 입력 outgoing으로 이어
+  // 식 인스턴스의 값을 활성 간선으로 읽는 식 인스턴스에 낡음 표시를 켜고, 그 인스턴스의 값 입력 outgoing으로 이어
   // 올린다. outgoing은 표시를 올릴 인스턴스의 값 입력 간선 [끝점, 입력 자리, ...]이다. cache가 있는 계산 식이면 그
   // 입력의 변수 비트도 pendingVarMask에 켜, 부분 재평가가 그 입력을 품지 않은 부분식만 건너뛰게 한다. 비트는 이미 다시
   // 셀 인스턴스에도 켠다 - 켜지 않으면 다른 변수만 바뀐 것으로 보고 이 입력을 품은 부분식까지 건너뛴다. 이미 다시 셀
@@ -314,7 +313,7 @@ export class ExprInstancePool {
       if (!this.readsActively(outputInstance, inputPosition)) {
         continue;
       }
-      const alreadyMarked = needsRecount(outputInstance);
+      const alreadyMarked = this.needsRecount(output);
       if (outputInstance.cache !== null) {
         const table = this.evaluator.skipTable(outputInstance.globalExprIndex) as TExprSkipTable;
         outputInstance.pendingVarMask |= 1 << table.inputPositionToVarNumber[inputPosition];
@@ -322,7 +321,7 @@ export class ExprInstancePool {
       if (alreadyMarked) {
         continue;
       }
-      outputInstance.inputMarked = true;
+      this.graph.markStale(output);
       if (outputInstance.heldByBranchCount > 0) {
         this.recountExprInstanceIndices.push(output);
       }
@@ -352,7 +351,7 @@ export class ExprInstancePool {
     return this.runFromScratch(exprInstanceIndex);
   };
 
-  // cache가 없는 식을 처음부터 다시 센다. 세기 전에 pendingVarMask와 inputMarked를 지우고, 연결한 입력 인스턴스를 먼저
+  // cache가 없는 식을 처음부터 다시 센다. 세기 전에 pendingVarMask와 낡음 표시를 지우고, 연결한 입력 인스턴스를 먼저
   // 요청해 이번 flush의 값으로 만든다. 식에 따라 셋으로 나뉜다.
   //   - 건너뛸 부분식도 READ_LEAF도 없는 계산 식: 읽는 leaf가 바뀌지 않아 읽기를 모으지 않고 센다.
   //   - 삼항: 갈래를 바꿨을 때만 구독을 옮긴다. 떠나는 갈래의 leaf 하나만 기억해 두면 된다 - 새 갈래의 leaf는 세고 나면
@@ -362,7 +361,7 @@ export class ExprInstancePool {
   private runFromScratch = (exprInstanceIndex: number): unknown => {
     const instance = this.pool.entries[exprInstanceIndex];
     instance.pendingVarMask = 0;
-    instance.inputMarked = false;
+    this.graph.clearStale(exprInstanceIndex);
     const { globalExprIndex } = instance;
     const exprInputs = this.exprInputs[globalExprIndex];
     if (exprInputs.kind === "calc" && this.evaluator.skipTable(globalExprIndex) !== null) {
@@ -661,6 +660,8 @@ export class ExprInstancePool {
     if (instance.resultLeaf !== undefined) {
       this.store.free(instance.resultLeaf, 1);
     }
+    // 쉬는 동안 낡음 표시가 남은 채 반납될 수 있다. 번호를 재사용한 새 인스턴스가 물려받지 않게 지운다.
+    this.graph.clearStale(exprInstanceIndex);
     this.pool.release(exprInstanceIndex);
     // releaseByExpr가 이 목록에서 간선을 하나씩 빼므로, 지울 때마다 목록을 다시 읽어 끝 간선부터 놓는다.
     let incoming = this.graph.incomingOf(exprInstanceIndex, EDGE_INPUT);
@@ -762,7 +763,7 @@ export class ExprInstancePool {
     const cache = instance.cache as unknown[];
     const changedVarMask = instance.pendingVarMask;
     instance.pendingVarMask = 0;
-    instance.inputMarked = false;
+    this.graph.clearStale(exprInstanceIndex);
     if (instance.inputValues !== NO_INPUT_VALUES) {
       const { inputs } = this.exprInputs[globalExprIndex] as Extract<TExprInputs, { kind: "calc" }>;
       this.linkCalcInputs(exprInstanceIndex, inputs);

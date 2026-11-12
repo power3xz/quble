@@ -198,6 +198,17 @@ test("release는 heldByBranchCount가 0이 될 때 결과 leaf와 풀 번호를 
   assert.equal(store.alloc([9]), 2, "결과 leaf가 반납되어 다시 쓰인다");
 });
 
+test("낡음 표시가 남은 채 반납한 번호를 새 인스턴스가 재사용해도 표시를 물려받지 않는다", () => {
+  const { pool, exprInstanceIndex, pairs } = build(sum());
+  pool.graph.markStale(exprInstanceIndex);
+  pool.releaseByBranch(exprInstanceIndex);
+
+  const reused = pool.create(0, pairs, SCOPE_UID);
+
+  assert.equal(reused, exprInstanceIndex, "풀 번호가 재사용된다");
+  assert.equal(pool.graph.isStale(reused), false);
+});
+
 test("구독을 건 채로 release해도 구독이 풀려 반납된 결과 leaf를 건드리지 않는다", () => {
   const { pool, exprInstanceIndex, store } = build(sum());
   pool.subscribeInputs(exprInstanceIndex);
