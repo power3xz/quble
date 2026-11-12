@@ -42,6 +42,11 @@ export type TExprInstance = {
   inputValues: unknown[];
 };
 
+// 다시 셀 식 인스턴스인가 - 읽는 leaf가 바뀌었거나(pendingVarMask) 연결한 입력 인스턴스 중 다시 세야 할 것이 있다
+// (그래프의 낡음 표시).
+const needsRecount = (instance: TExprInstance, graph: RuntimeGraph, exprInstanceIndex: number): boolean =>
+  instance.pendingVarMask !== 0 || graph.isStale(exprInstanceIndex);
+
 // 공유 맵에 없다는 뜻. 식 인스턴스 번호를 돌려주는 findShared가 쓴다.
 export const NOT_SHARED = -1;
 
@@ -206,7 +211,7 @@ export class ExprInstancePool {
         // 평가했으면 다시 셀 인스턴스가 아니다.
         if (graph.incomingOf(exprInstanceIndex, EDGE_CHOOSE) !== undefined) {
           this.request(exprInstanceIndex);
-        } else if (this.needsRecount(exprInstanceIndex)) {
+        } else if (needsRecount(instance, graph, exprInstanceIndex)) {
           this.recount(exprInstanceIndex);
         }
       } catch (error) {
@@ -235,16 +240,11 @@ export class ExprInstancePool {
     ) {
       return false;
     }
-    if (this.needsRecount(exprInstanceIndex)) {
+    if (needsRecount(instance, this.graph, exprInstanceIndex)) {
       this.recount(exprInstanceIndex);
     }
     return true;
   };
-
-  // 다시 셀 식 인스턴스인가 - 읽는 leaf가 바뀌었거나(pendingVarMask) 연결한 입력 인스턴스 중 다시 세야 할 것이 있다
-  // (그래프의 낡음 표시).
-  private needsRecount = (exprInstanceIndex: number): boolean =>
-    this.pool.entries[exprInstanceIndex].pendingVarMask !== 0 || this.graph.isStale(exprInstanceIndex);
 
   // incoming은 고르기 간선의 [시작점, label, ...]이다.
   private someEdgeChooses = (incoming: readonly number[]): boolean => {
@@ -314,7 +314,7 @@ export class ExprInstancePool {
         continue;
       }
       const outputInstance = this.pool.entries[output];
-      const alreadyMarked = this.needsRecount(output);
+      const alreadyMarked = needsRecount(outputInstance, this.graph, output);
       if (outputInstance.cache !== null) {
         const table = this.evaluator.skipTable(outputInstance.globalExprIndex) as TExprSkipTable;
         outputInstance.pendingVarMask |= 1 << table.inputPositionToVarNumber[inputPosition];
