@@ -42,6 +42,7 @@ import {
   operandLen,
 } from "./opcodes.ts";
 import { NO_EDGE_START } from "./region.ts";
+import { EDGE_GROUP } from "./runtime-graph.ts";
 import { CONST, RAW, STORE, scopeWithIteration, slotKind, slotRef, type TScope } from "./scope.ts";
 import { NO_PARENT_SCOPE_UID } from "./scope-uid.ts";
 import { staticElementEnds } from "./static-spans.ts";
@@ -626,7 +627,7 @@ export class ResumeInterpreter {
 
     // 처음 회차는 SSR 노드에서 연결한다.
     const resumeIteration = (i: number) => {
-      const newBranchIndex = vm.appendIteration(forRegionIndex, edgeStartNode, i);
+      const newBranchIndex = vm.appendIteration(forRegionIndex, edgeStartNode, EDGE_GROUP, i);
       vm.branchAt(newBranchIndex).nodes = vm.buildIteration(
         RAW,
         i,
@@ -642,7 +643,7 @@ export class ResumeInterpreter {
     };
     // count가 늘 때의 회차는 노드를 새로 만든다.
     const growIteration = (i: number) => {
-      const newBranchIndex = vm.appendIteration(forRegionIndex, edgeStartNode, i);
+      const newBranchIndex = vm.appendIteration(forRegionIndex, edgeStartNode, EDGE_GROUP, i);
       vm.branchAt(newBranchIndex).nodes = nodesOf(
         vm.buildIteration(
           RAW,
@@ -695,9 +696,9 @@ export class ResumeInterpreter {
     const stacks = snapshotStacks(walkStacks);
 
     // 배열 @for의 행은 부모 가지의 간선을 물려받는다(runtime-interpreter.ts reactiveArrayFor와 같다).
-    const { edgeStartNode, edgeLabel } = vm.branchAt(branchIndex);
+    const { edgeStartNode, edgeKind, edgeLabel } = vm.branchAt(branchIndex);
     const resumeIteration = (i: number) => {
-      const newBranchIndex = vm.appendIteration(forRegionIndex, edgeStartNode, edgeLabel);
+      const newBranchIndex = vm.appendIteration(forRegionIndex, edgeStartNode, edgeKind, edgeLabel);
       const indexLeaf = info.indexLeafIndices[i];
       vm.branchAt(newBranchIndex).nodes = vm.buildIteration(
         STORE,
@@ -713,7 +714,7 @@ export class ResumeInterpreter {
       ) as ChildNode[]; // 이 해석기는 늘 배열을 낸다
     };
     const growIteration = (i: number) => {
-      const newBranchIndex = vm.appendIteration(forRegionIndex, edgeStartNode, edgeLabel);
+      const newBranchIndex = vm.appendIteration(forRegionIndex, edgeStartNode, edgeKind, edgeLabel);
       const indexLeaf = info.indexLeafIndices[i];
       vm.branchAt(newBranchIndex).nodes = nodesOf(
         vm.buildIteration(

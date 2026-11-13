@@ -3,18 +3,18 @@
 //
 // label은 간선에 붙은 숫자이고 그 뜻은 간선 종류가 정한다. 그래프는 label을 저장하고 견주기만 한다.
 
-// 고르기 간선. label은 then/else(LABEL_THEN, LABEL_ELSE)나 개수 @for의 행 번호 k다. `@if (c) { ${x} }`면
+// 고르기 간선. 시작점은 @if의 조건 식이고 label은 LABEL_THEN이나 LABEL_ELSE다. `@if (c) { ${x} }`면
 // `[c] --(then)--> [x]`이고, flush의 pull은 c의 값이 then과 맞을 때만 x를 평가한다.
 export const EDGE_CHOOSE = 0;
 // 값 입력 간선. label은 끝점 식에서 이 입력이 들어가는 입력 자리다.
 export const EDGE_INPUT = 1;
-export type TEdgeKind = typeof EDGE_CHOOSE | typeof EDGE_INPUT;
+// 묶음 간선. 시작점은 개수 @for의 행 수 식이고 label은 행 번호 k다. flush의 pull은 k < 행 수일 때만 끝점을 평가한다.
+export const EDGE_GROUP = 2;
+export type TEdgeKind = typeof EDGE_CHOOSE | typeof EDGE_INPUT | typeof EDGE_GROUP;
 
-// c가 truthy일 때 끝점을 평가한다.
-export const LABEL_THEN = -1;
-// c가 falsy일 때 끝점을 평가한다.
-export const LABEL_ELSE = -2;
-// 0 이상은 개수 @for의 행 번호 k다. k < c일 때 끝점을 평가한다.
+// 고르기 간선의 label. then은 조건이 truthy일 때, else는 falsy일 때 끝점을 평가한다.
+export const LABEL_THEN = 0;
+export const LABEL_ELSE = 1;
 
 // 들어오는 값 입력 간선이 모두 활성이다. 비트가 모두 켜진 값이다. 바깥에 내놓지 않는다 - "모두 활성"은 이 값과 노드의
 // 입력 자리를 모두 켠 비트(입력 자리 0, 1이면 0b11) 두 가지로 나타날 수 있어, 값을 견주면 틀린다. 판정은 isEdgeActive로만
@@ -25,8 +25,8 @@ export class RuntimeGraph {
   // incoming[kind][node]은 [시작점, label, 시작점, label, ...], outgoing[kind][node]은 [끝점, label, 끝점, label, ...]이다.
   // 간선이 없는 노드는 undefined다.
   //   0 -> 1 (label 7), 2 -> 1 (label 8)이면 incoming[kind][1] = [0, 7, 2, 8], outgoing[kind][0] = [1, 7]
-  private incoming: Array<Array<number[] | undefined>> = [[], []];
-  private outgoing: Array<Array<number[] | undefined>> = [[], []];
+  private incoming: Array<Array<number[] | undefined>> = [[], [], []];
+  private outgoing: Array<Array<number[] | undefined>> = [[], [], []];
   // 노드 번호로 인덱싱한다. 한 번도 표시하지 않은 노드는 undefined다.
   private stale: boolean[] = [];
   // 노드 번호로 인덱싱한다. 설정하지 않은 노드는 undefined다.

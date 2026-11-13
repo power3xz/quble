@@ -35,6 +35,7 @@ import {
   operandLen,
 } from "./opcodes.ts";
 import { NO_EDGE_START } from "./region.ts";
+import { EDGE_GROUP } from "./runtime-graph.ts";
 import { CONST, RAW, STORE, scopeWithIteration, slotKind, slotRef, type TScope } from "./scope.ts";
 import { NO_PARENT_SCOPE_UID } from "./scope-uid.ts";
 import { STEP_FIRST_CHILD, STEP_NEXT_SIBLING, stepsToEachHole } from "./template-steps.ts";
@@ -82,7 +83,7 @@ export class RuntimeInterpreter {
   // 루트부터 일괄 attach할 때 이 region도 childRegionIndices 재귀로 붙는다 - @if 자식과 동일).
   // count leaf 구독이 꼬리 회차를 늘리고(build+attach) 줄인다(truncate).
   //
-  // edgeStartNode는 행 수 식 인스턴스(FOR_COUNT_EXPR)다. 행 i 가지가 실은 식 인스턴스에 label i로 간선을 건다.
+  // edgeStartNode는 행 수 식 인스턴스(FOR_COUNT_EXPR)다. 행 i 가지가 실은 식 인스턴스에 label i인 묶음 간선을 건다.
   // FOR_COUNT_VAR면 본문에 식 인스턴스가 없어 NO_EDGE_START다.
   reactiveCountFor = (
     vm: VM,
@@ -113,7 +114,7 @@ export class RuntimeInterpreter {
     // 몸체 `${i}`가 읽을 회차변수(인덱스) 슬롯 [RAW, i]를 바깥 스코프 뒤에 붙인다. 슬롯 번호 =
     // props+바깥 회차변수 뒤.
     const addIterationBranch = (i: number) => {
-      const newBranchIndex = vm.appendIteration(forRegionIndex, edgeStartNode, i);
+      const newBranchIndex = vm.appendIteration(forRegionIndex, edgeStartNode, EDGE_GROUP, i);
       vm.branchAt(newBranchIndex).nodes = Array.from(
         (
           vm.buildIteration(
@@ -181,9 +182,9 @@ export class RuntimeInterpreter {
     // (STORE, 인덱스 leaf)로 실어 물려준다. 슬롯 번호 = props + 바깥 슬롯 뒤.
     // 배열 @for의 행은 새 label을 만들지 않고 부모 가지의 간선을 물려받는다 - 부모가 @if 가지면 그 조건이 false일 때
     // 행의 식 인스턴스도 평가하지 않는다.
-    const { edgeStartNode, edgeLabel } = vm.branchAt(branchIndex);
+    const { edgeStartNode, edgeKind, edgeLabel } = vm.branchAt(branchIndex);
     const addIterationBranch = (i: number) => {
-      const newBranchIndex = vm.appendIteration(forRegionIndex, edgeStartNode, edgeLabel);
+      const newBranchIndex = vm.appendIteration(forRegionIndex, edgeStartNode, edgeKind, edgeLabel);
       const indexLeaf = info.indexLeafIndices[i];
       vm.branchAt(newBranchIndex).nodes = Array.from(
         (

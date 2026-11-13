@@ -10,7 +10,7 @@ import { type ExprEvaluator, NO_INPUT_VALUES, SKIP_NOTHING } from "./expr-eval.t
 import { buildSkipPastOpsOfVars, type TExprSkipTable } from "./expr-skip-table.ts";
 import type { LeafStoreSubject } from "./leaf-store.ts";
 import { Pool } from "./pool-allocator.ts";
-import { EDGE_CHOOSE, EDGE_INPUT, LABEL_ELSE, LABEL_THEN, RuntimeGraph } from "./runtime-graph.ts";
+import { EDGE_CHOOSE, EDGE_GROUP, EDGE_INPUT, LABEL_THEN, RuntimeGraph } from "./runtime-graph.ts";
 import type { TScope } from "./scope.ts";
 import { ancestorScopeUid, type TScopeParentPool } from "./scope-uid.ts";
 
@@ -87,7 +87,7 @@ export class ExprInstancePool {
   private recountExprInstanceIndices: number[] = [];
   // runPartial이 다시 세며 실행한 읽기 명령을 모으는 배열. 셀 때마다 배열을 만들지 않고 비우며 재사용한다.
   private partialReads: number[] = [];
-  // 식 인스턴스 사이의 간선. 노드 번호는 식 인스턴스 번호다. pull이 incoming labeled edge로 평가할지 정한다.
+  // 식 인스턴스 사이의 간선. 노드 번호는 식 인스턴스 번호다. pull이 들어오는 고르기 간선과 묶음 간선으로 평가할지 정한다.
   readonly graph = new RuntimeGraph();
   // flush 하나나 recountPending 하나에서 값이 바뀐 결과 leaf. 요청이 재귀로 평가하는 식 인스턴스도 여기에 더한다.
   // 둘 밖에서는 null이다.
@@ -209,7 +209,10 @@ export class ExprInstancePool {
       try {
         // incoming edge가 없는 인스턴스가 대부분이라 request를 거치지 않고 바로 평가한다. 앞선 request가 재귀로 이미
         // 평가했으면 다시 셀 인스턴스가 아니다.
-        if (graph.incomingOf(exprInstanceIndex, EDGE_CHOOSE) !== undefined) {
+        if (
+          graph.incomingOf(exprInstanceIndex, EDGE_CHOOSE) !== undefined ||
+          graph.incomingOf(exprInstanceIndex, EDGE_GROUP) !== undefined
+        ) {
           this.request(exprInstanceIndex);
         } else if (needsRecount(instance, graph, exprInstanceIndex)) {
           this.recount(exprInstanceIndex);
@@ -221,22 +224,26 @@ export class ExprInstancePool {
     recountExprInstanceIndices.length = 0;
   };
 
-  // 식 인스턴스가 평가 대상이면 true를 돌려준다. incoming labeled edge가 있으면 시작점을 먼저 요청하고, 시작점이 평가
-  // 대상이면서 그 값이 label과 맞는 간선이 하나라도 있어야 평가 대상이다. 평가 대상이고 다시 셀 인스턴스(needsRecount)면
-  // 다시 평가한다. 평가 대상이 아니면 표시를 그대로 둔다 - 나중에 조건이 맞을 때 그 표시로 평가한다.
+  // 식 인스턴스가 평가 대상이면 true를 돌려준다. 들어오는 고르기 간선이나 묶음 간선이 있으면 시작점을 먼저 요청하고,
+  // 시작점이 평가 대상이면서 그 값이 label과 맞는 간선이 하나라도 있어야 평가 대상이다. 평가 대상이고 다시 셀
+  // 인스턴스(needsRecount)면 다시 평가한다. 평가 대상이 아니면 표시를 그대로 둔다 - 나중에 조건이 맞을 때 그 표시로
+  // 평가한다.
   //
   // 시작점이 평가 대상인지까지 보는 이유는 겹친 @if다. `[c1] --(then)--> [c2] --(then)--> [x]`에서 c1이 false면 c2는
   // 평가하지 않아 lastValue가 낡았다. 그 낡은 값이 then과 맞아도 x를 평가하면 안 된다.
   //
-  // 조건 아래 가지는 식 인스턴스를 가질 때 heldByBranchCount 하나와 incoming labeled edge 하나를 더한다. incoming
-  // labeled edge 수가 heldByBranchCount보다 작으면 조건 없이 가진 가지가 있다는 뜻이라 간선을 보지 않고 평가 대상이다.
+  // @if 가지나 개수 @for의 행 가지는 식 인스턴스를 가질 때 heldByBranchCount 하나와 간선 하나를 더한다. 두 종류의
+  // 간선 수를 합해 heldByBranchCount보다 작으면 조건 없이 가진 가지가 있다는 뜻이라 간선을 보지 않고 평가 대상이다.
   private request = (exprInstanceIndex: number): boolean => {
     const instance = this.pool.entries[exprInstanceIndex];
-    const incoming = this.graph.incomingOf(exprInstanceIndex, EDGE_CHOOSE);
+    const chooseIncoming = this.graph.incomingOf(exprInstanceIndex, EDGE_CHOOSE);
+    const groupIncoming = this.graph.incomingOf(exprInstanceIndex, EDGE_GROUP);
+    const edgeCount = ((chooseIncoming?.length ?? 0) + (groupIncoming?.length ?? 0)) / 2;
     if (
-      incoming !== undefined &&
-      incoming.length / 2 === instance.heldByBranchCount &&
-      !this.someEdgeChooses(incoming)
+      edgeCount > 0 &&
+      edgeCount === instance.heldByBranchCount &&
+      !this.someEdgeChooses(chooseIncoming) &&
+      !this.someRowInCount(groupIncoming)
     ) {
       return false;
     }
@@ -246,11 +253,28 @@ export class ExprInstancePool {
     return true;
   };
 
-  // incoming은 고르기 간선의 [시작점, label, ...]이다.
-  private someEdgeChooses = (incoming: readonly number[]): boolean => {
+  // incoming은 고르기 간선의 [조건 식, then/else, ...]다. then은 조건이 truthy, else는 falsy일 때 맞는다.
+  private someEdgeChooses = (incoming: readonly number[] | undefined): boolean => {
+    if (incoming === undefined) {
+      return false;
+    }
     for (let i = 0; i < incoming.length; i += 2) {
       const startNode = incoming[i];
-      if (this.request(startNode) && labelMatches(incoming[i + 1], this.pool.entries[startNode].lastValue)) {
+      if (this.request(startNode) && (incoming[i + 1] === LABEL_THEN) === !!this.pool.entries[startNode].lastValue) {
+        return true;
+      }
+    }
+    return false;
+  };
+
+  // incoming은 묶음 간선의 [행 수 식, 행 번호 k, ...]다. k < 행 수일 때 맞는다.
+  private someRowInCount = (incoming: readonly number[] | undefined): boolean => {
+    if (incoming === undefined) {
+      return false;
+    }
+    for (let i = 0; i < incoming.length; i += 2) {
+      const startNode = incoming[i];
+      if (this.request(startNode) && incoming[i + 1] < Number(this.pool.entries[startNode].lastValue)) {
         return true;
       }
     }
@@ -852,14 +876,3 @@ export class ExprInstancePool {
     }
   };
 }
-
-// 간선의 시작점 값이 label과 맞는지. then은 truthy, else는 falsy, 행 번호 k는 k < 값일 때 맞는다.
-const labelMatches = (label: number, startValue: unknown): boolean => {
-  if (label === LABEL_THEN) {
-    return !!startValue;
-  }
-  if (label === LABEL_ELSE) {
-    return !startValue;
-  }
-  return label < Number(startValue);
-};

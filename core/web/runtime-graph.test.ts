@@ -5,7 +5,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { EDGE_CHOOSE, EDGE_INPUT, LABEL_ELSE, LABEL_THEN, RuntimeGraph } from "./runtime-graph.ts";
+import { EDGE_CHOOSE, EDGE_GROUP, EDGE_INPUT, LABEL_ELSE, LABEL_THEN, RuntimeGraph } from "./runtime-graph.ts";
 
 test("간선을 더하면 끝점의 incoming에 [시작점, label], 시작점의 outgoing에 [끝점, label]이 든다", () => {
   const graph = new RuntimeGraph();
@@ -45,17 +45,17 @@ test("시작점과 끝점이 같은 간선이 둘이면 label이 같은 간선�
 });
 
 test("종류가 다른 간선은 목록이 따로라, 양 끝과 label이 같아도 지우는 종류의 간선만 빠진다", () => {
-  // 고르기 간선의 label 0은 개수 @for의 행 0이고, 값 입력 간선의 label 0은 입력 자리 0이다. 숫자가 같아도 다른 간선이다.
+  // 묶음 간선의 label 0은 개수 @for의 행 0이고, 값 입력 간선의 label 0은 입력 자리 0이다. 숫자가 같아도 다른 간선이다.
   const graph = new RuntimeGraph();
-  graph.addEdge(0, 1, EDGE_CHOOSE, 0);
+  graph.addEdge(0, 1, EDGE_GROUP, 0);
   graph.addEdge(0, 1, EDGE_INPUT, 0);
-  assert.deepEqual(graph.incomingOf(1, EDGE_CHOOSE), [0, 0]);
+  assert.deepEqual(graph.incomingOf(1, EDGE_GROUP), [0, 0]);
   assert.deepEqual(graph.incomingOf(1, EDGE_INPUT), [0, 0]);
 
   graph.removeEdge(0, 1, EDGE_INPUT, 0);
 
-  assert.deepEqual(graph.incomingOf(1, EDGE_CHOOSE), [0, 0], "고르기 간선은 남는다");
-  assert.deepEqual(graph.outgoingOf(0, EDGE_CHOOSE), [1, 0]);
+  assert.deepEqual(graph.incomingOf(1, EDGE_GROUP), [0, 0], "묶음 간선은 남는다");
+  assert.deepEqual(graph.outgoingOf(0, EDGE_GROUP), [1, 0]);
   assert.equal(graph.incomingOf(1, EDGE_INPUT), undefined);
   assert.equal(graph.outgoingOf(0, EDGE_INPUT), undefined);
 });

@@ -47,11 +47,12 @@ export type TBranch = {
   // 이 가지가 든 식 인스턴스 번호(표현식 층의 풀). 가지가 다시 붙을 때 쉬는 동안 바뀐 입력으로 세고, 가지가 없어질
   // 때 반납한다. 식이 없는 가지는 null이라 배열을 잡지 않는다.
   exprInstanceIndices: number[] | null;
-  // 이 가지가 실은 식 인스턴스마다 거는 incoming edge의 시작점(식 인스턴스 번호)과 label(runtime-graph.ts). @if
-  // 가지는 조건 식 인스턴스와 then/else, 개수 @for의 행 k는 행 수 식 인스턴스와 k, 배열 @for의 행은 부모 가지의
-  // 두 값이다. 시작점이 없으면 NO_EDGE_START라 간선을 걸지 않는다 - root, 그리고 본문에 식 인스턴스가 없어 IF나
-  // FOR_COUNT_VAR로 컴파일된 가지다(BYTECODE.md #5.2).
+  // 이 가지가 실은 식 인스턴스마다 거는 incoming edge의 시작점(식 인스턴스 번호), 종류, label(runtime-graph.ts).
+  // @if 가지는 조건 식 인스턴스와 EDGE_CHOOSE, then/else, 개수 @for의 행 k는 행 수 식 인스턴스와 EDGE_GROUP, k,
+  // 배열 @for의 행은 부모 가지의 세 값이다. 시작점이 없으면 NO_EDGE_START라 간선을 걸지 않는다 - root, 그리고 본문에
+  // 식 인스턴스가 없어 IF나 FOR_COUNT_VAR로 컴파일된 가지다(BYTECODE.md #5.2).
   edgeStartNode: number;
+  edgeKind: TEdgeKind;
   edgeLabel: number;
   // 이 가지가 연 scope의 scopeUid. @for 회차 가지는 그 회차의 scopeUid, 그리고 가지 안에서 그린 자식 컴포넌트들의
   // scopeUid다(자식 컴포넌트는 가지를 따로 만들지 않는다). 가지를 반납할 때 함께 반납한다. 연 scope가 없는 가지는
@@ -98,6 +99,7 @@ const appendBranch = (branchPool: Pool<TBranch>): number =>
     updateFns: [],
     exprInstanceIndices: null,
     edgeStartNode: NO_EDGE_START,
+    edgeKind: EDGE_CHOOSE,
     edgeLabel: 0,
     scopeUids: null,
     childRegionIndices: [],
@@ -423,10 +425,10 @@ const freeBranchTree = (
     freeRegionTree(store, exprs, scopeParentPool, regionPool, branchPool, childRegionIndex);
   }
   if (branch.exprInstanceIndices !== null) {
-    const { edgeStartNode, edgeLabel } = branch;
+    const { edgeStartNode, edgeKind, edgeLabel } = branch;
     for (const exprInstanceIndex of branch.exprInstanceIndices) {
       if (edgeStartNode !== NO_EDGE_START) {
-        exprs.graph.removeEdge(edgeStartNode, exprInstanceIndex, EDGE_CHOOSE, edgeLabel);
+        exprs.graph.removeEdge(edgeStartNode, exprInstanceIndex, edgeKind, edgeLabel);
       }
       exprs.releaseByBranch(exprInstanceIndex);
     }

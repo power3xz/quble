@@ -67,7 +67,7 @@ import {
   type TRegion,
   truncateFor,
 } from "./region.ts";
-import { EDGE_CHOOSE, LABEL_ELSE, LABEL_THEN } from "./runtime-graph.ts";
+import { EDGE_CHOOSE, LABEL_ELSE, LABEL_THEN, type TEdgeKind } from "./runtime-graph.ts";
 import { CONST, RAW, STORE, slotKind, slotRef, type TScope } from "./scope.ts";
 import { NO_PARENT_SCOPE_UID, type TScopeParentPool } from "./scope-uid.ts";
 import { type TUpdateMode, updateRoot } from "./update.ts";
@@ -921,12 +921,13 @@ export class VM {
   branchAt = (branchIndex: number): TBranch => this.branchPool.entries[branchIndex];
 
   // @for region에 빈 회차 가지를 더하고 그 branchIndex를 돌려준다. 노드와 구독은 호출자가 build해 담는다.
-  // edgeStartNode와 edgeLabel은 회차 가지가 실은 식 인스턴스에 거는 간선이다(TBranch). 개수 @for는 (행 수 식
-  // 인스턴스, 행 번호), 배열 @for는 부모 가지의 두 값이다.
-  appendIteration = (forRegionIndex: number, edgeStartNode: number, edgeLabel: number): number => {
+  // edgeStartNode, edgeKind, edgeLabel은 회차 가지가 실은 식 인스턴스에 거는 간선이다(TBranch). 개수 @for는 (행 수 식
+  // 인스턴스, EDGE_GROUP, 행 번호), 배열 @for는 부모 가지의 세 값이다.
+  appendIteration = (forRegionIndex: number, edgeStartNode: number, edgeKind: TEdgeKind, edgeLabel: number): number => {
     const branchIndex = appendBranchOfForRegion(this.regionPool, this.branchPool, forRegionIndex);
     const branch = this.branchAt(branchIndex);
     branch.edgeStartNode = edgeStartNode;
+    branch.edgeKind = edgeKind;
     branch.edgeLabel = edgeLabel;
     return branchIndex;
   };
@@ -959,8 +960,10 @@ export class VM {
     const thenBranch = this.branchPool.entries[thenBranchIndex];
     const elseBranch = this.branchPool.entries[elseBranchIndex];
     thenBranch.edgeStartNode = edgeStartNode;
+    thenBranch.edgeKind = EDGE_CHOOSE;
     thenBranch.edgeLabel = LABEL_THEN;
     elseBranch.edgeStartNode = edgeStartNode;
+    elseBranch.edgeKind = EDGE_CHOOSE;
     elseBranch.edgeLabel = LABEL_ELSE;
 
     const { ifBodyEnd, elseBodyStart, ifEndPc } = this.cachedIfRanges(pc);
@@ -1545,7 +1548,7 @@ export class VM {
     addExprInstanceToBranch(branch, exprInstanceIndex);
     // 가지에 간선의 시작점이 있으면 그 시작점에서 이 식 인스턴스로 간선을 건다. 가지가 없어질 때 freeBranchTree가 지운다.
     if (branch.edgeStartNode !== NO_EDGE_START) {
-      exprInstancePool.graph.addEdge(branch.edgeStartNode, exprInstanceIndex, EDGE_CHOOSE, branch.edgeLabel);
+      exprInstancePool.graph.addEdge(branch.edgeStartNode, exprInstanceIndex, branch.edgeKind, branch.edgeLabel);
     }
     return { exprInstanceIndex, value };
   };

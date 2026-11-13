@@ -10,7 +10,7 @@ import assert from "node:assert/strict";
 import { before, test } from "node:test";
 import { resume } from "./resume-entry.ts";
 import { compile, type THandlers } from "./runtime.ts";
-import { EDGE_CHOOSE } from "./runtime-graph.ts";
+import { EDGE_GROUP } from "./runtime-graph.ts";
 import { buildFixture } from "./test-helpers/build.ts";
 import { mount } from "./test-helpers/dom.ts";
 import { renderSsr } from "./test-helpers/ssr.ts";
@@ -109,17 +109,12 @@ test("root와 `@if (c)`가 함께 가진 식은 c가 false가 되는 flush에서
 
 test("개수 `@for`의 행이 줄면 떠난 행의 식 인스턴스로 가는 간선이 지워진다", () => {
   const { inst, shrink } = instantiate({ i: 0 });
-  // 행 k의 간선은 label이 k(0 이상)다. 행 셋이 식 인스턴스를 하나씩 가진다.
+  // 행 k의 간선은 label이 k인 묶음 간선이다. 행 셋이 식 인스턴스를 하나씩 가진다.
   const rowEdges = () => {
     const { runtimeGraph, exprInstances } = inst;
     let count = 0;
     for (let node = 0; node < exprInstances.entries.length; node++) {
-      const incoming = runtimeGraph.incomingOf(node, EDGE_CHOOSE) ?? [];
-      for (let i = 0; i < incoming.length; i += 2) {
-        if (incoming[i + 1] >= 0) {
-          count++;
-        }
-      }
+      count += (runtimeGraph.incomingOf(node, EDGE_GROUP)?.length ?? 0) / 2;
     }
     return count;
   };
