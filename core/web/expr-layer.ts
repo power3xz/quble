@@ -299,7 +299,7 @@ export class ExprInstancePool {
   // 0이었으면 recountExprInstanceIndices에 넣고 그 값을 읽는 식 인스턴스로 표시를 올린다. 같은 leaf를 두 변수가
   // 읽으면(부모가 같은 칸을 두 prop으로 넘긴 경우) 두 비트를 켠다.
   //
-  // 낡음 표시만 켜져 있던 인스턴스(cache가 없는 식)도 마스크가 0이라 목록에 다시 든다. 셀 때 표시를 지우므로
+  // 낡음 표시만 켜져 있던 인스턴스도 마스크가 0이라 목록에 다시 든다. 셀 때 표시를 지우므로
   // 두 번 세지 않고, 위로 올리는 표시도 이미 표시된 인스턴스에서 멈춘다.
   private markChanged = (exprInstanceIndex: number, leafIndex: number): void => {
     const instance = this.pool.entries[exprInstanceIndex];
@@ -322,28 +322,21 @@ export class ExprInstancePool {
   };
 
   // 식 인스턴스의 값을 활성 간선으로 읽는 식 인스턴스에 낡음 표시를 켜고, 그 인스턴스의 값 입력 outgoing으로 이어
-  // 올린다. outgoing은 표시를 올릴 인스턴스의 값 입력 간선 [끝점, 입력 자리, ...]이다. cache가 있는 계산 식이면 그
-  // 입력의 변수 비트도 pendingVarMask에 켜, 부분 재평가가 그 입력을 품지 않은 부분식만 건너뛰게 한다. 비트는 이미 다시
-  // 셀 인스턴스에도 켠다 - 켜지 않으면 다른 변수만 바뀐 것으로 보고 이 입력을 품은 부분식까지 건너뛴다. 이미 다시 셀
-  // 인스턴스면 그 위도 이미 표시되어 있어 더 올리지 않는다. 가지가 든 인스턴스는 flush의 pull이 세도록
+  // 올린다. outgoing은 표시를 올릴 인스턴스의 값 입력 간선 [끝점, 입력 자리, ...]이다. 입력의 새 값은 아직 몰라 변수
+  // 비트는 켜지 않는다 - pull이 입력을 요청해 값을 견준 뒤 바뀐 입력만 켠다(linkCalcInputs). 이미 다시 셀 인스턴스면
+  // 그 위도 이미 표시되어 있어 더 올리지 않는다. 가지가 든 인스턴스는 flush의 pull이 세도록
   // recountExprInstanceIndices에 넣는다.
   //   ok ? price * 2 : row.x 에서 price가 바뀌면 price * 2에서 ok가 true인 행의 삼항으로 올라간다. ok가 false인 행은
   //   price * 2를 고르지 않아 올라가지 않는다.
   private markOutputInstances = (outgoing: readonly number[]): void => {
     for (let i = 0; i < outgoing.length; i += 2) {
       const output = outgoing[i];
-      const inputPosition = outgoing[i + 1];
       // 계산 식은 들어오는 간선이 모두 활성이고, 삼항은 cond와 지금 고른 갈래의 간선만 활성이다.
-      if (!this.graph.isEdgeActive(output, inputPosition)) {
+      if (!this.graph.isEdgeActive(output, outgoing[i + 1])) {
         continue;
       }
       const outputInstance = this.pool.entries[output];
-      const alreadyMarked = needsRecount(outputInstance, this.graph, output);
-      if (outputInstance.cache !== null) {
-        const table = this.evaluator.skipTable(outputInstance.globalExprIndex) as TExprSkipTable;
-        outputInstance.pendingVarMask |= 1 << table.inputPositionToVarNumber[inputPosition];
-      }
-      if (alreadyMarked) {
+      if (needsRecount(outputInstance, this.graph, output)) {
         continue;
       }
       this.graph.markStale(output);
@@ -375,20 +368,25 @@ export class ExprInstancePool {
 
   // cache가 없는 식을 처음부터 다시 센다. 세기 전에 pendingVarMask와 낡음 표시를 지우고, 연결한 입력 인스턴스를 먼저
   // 요청해 이번 flush의 값으로 만든다. 식에 따라 셋으로 나뉜다.
-  //   - 건너뛸 부분식도 READ_LEAF도 없는 계산 식: 읽는 leaf가 바뀌지 않아 읽기를 모으지 않고 센다.
+  //   - 건너뛸 부분식도 READ_LEAF도 없는 계산 식: 읽는 leaf가 바뀌지 않아 읽기를 모으지 않고 센다. 바뀐 leaf가 없고
+  //     입력 값도 모두 그대로면 세지 않고 지난 값을 돌려준다.
   //   - 삼항: 갈래를 바꿨을 때만 구독을 옮긴다. 떠나는 갈래의 leaf 하나만 기억해 두면 된다 - 새 갈래의 leaf는 세고 나면
   //     readLeaves의 고른 자리에 있다.
   //   - 표가 없는 계산 식(변수가 32개를 넘는 식): READ_LEAF가 있는지 몰라 evaluate로 세고 옛 readLeaves와 새 readLeaves를
   //     견준다.
   private runFromScratch = (exprInstanceIndex: number): unknown => {
     const instance = this.pool.entries[exprInstanceIndex];
+    const changedVarMask = instance.pendingVarMask;
     instance.pendingVarMask = 0;
     this.graph.clearStale(exprInstanceIndex);
     const { globalExprIndex } = instance;
     const exprInputs = this.exprInputs[globalExprIndex];
     if (exprInputs.kind === "calc" && this.evaluator.skipTable(globalExprIndex) !== null) {
       if (exprInputs.inputs.length > 0) {
-        this.linkCalcInputs(exprInstanceIndex, exprInputs.inputs);
+        const changedInputPositions = this.linkCalcInputs(exprInstanceIndex, exprInputs.inputs);
+        if (changedVarMask === 0 && changedInputPositions === 0) {
+          return instance.lastValue;
+        }
       }
       const expr = this.evaluator.exprBytes[globalExprIndex];
       instance.lastValue = this.evaluator.runExpr(
@@ -464,18 +462,26 @@ export class ExprInstancePool {
   };
 
   // 계산 식의 입력 식 인스턴스를 처음 셀 때 한 번 연결하고, 그 뒤로는 셀 때마다 요청한다. 셀 때마다 그 값을
-  // inputValues에 담는다.
+  // inputValues에 담는다. 값이 지난번과 다른 입력 자리를 비트로 돌려준다(Object.is로 견준다 - NaN이 그대로면 같다).
+  // 입력이 32개를 넘으면 자리 비트가 겹치지만 0인지는 맞다. 자리별 비트를 읽는 runPartial은 변수가 32개 이하인 식만
+  // 맡는다.
   //   #1 = base - #0, inputs [0]이면 입력 자리 0에 #0의 인스턴스를 연결하고, inputValues [#0의 값]
-  private linkCalcInputs = (exprInstanceIndex: number, inputs: readonly number[]): void => {
+  private linkCalcInputs = (exprInstanceIndex: number, inputs: readonly number[]): number => {
     const instance = this.pool.entries[exprInstanceIndex];
     if (instance.inputValues === NO_INPUT_VALUES) {
       instance.inputValues = inputs.map(() => undefined);
     }
     const values = instance.inputValues;
+    let changedInputPositions = 0;
     for (let i = 0; i < inputs.length; i++) {
       const input = this.requestOrLinkInput(exprInstanceIndex, inputs[i], i);
-      values[i] = this.pool.entries[input].lastValue;
+      const value = this.pool.entries[input].lastValue;
+      if (!Object.is(value, values[i])) {
+        values[i] = value;
+        changedInputPositions |= 1 << i;
+      }
     }
+    return changedInputPositions;
   };
 
   // 삼항을 센다. cond를 읽고, cond 값으로 고른 갈래만 읽는다. 식인 cond와 식인 갈래는 처음 읽을 때 인스턴스를
@@ -776,7 +782,8 @@ export class ExprInstancePool {
 
   // cache가 있는 계산 식을 다시 센다. pendingVarMask에 든 바뀐 변수(leaf와 입력) 전체로 건너뛰기 표를 골라 한꺼번에
   // 센다. 변수마다 따로 세면 먼저 센 쪽이 다른 부분식의 cache에 든 옛 값을 섞어 쓴다. 입력이 있으면 세기 전에 연결한
-  // 입력 인스턴스를 요청해 inputValues를 이번 flush의 값으로 만든다. READ_LEAF가 있는 식(hasIndexAccess)만 다시 세며
+  // 입력 인스턴스를 요청해 inputValues를 이번 flush의 값으로 만들고, 값이 바뀐 입력의 변수 비트를 더한다. 바뀐 변수가
+  // 없으면 세지 않는다. READ_LEAF가 있는 식(hasIndexAccess)만 다시 세며
   // 실행한 읽기 명령을 모아, 지난번과 다른 leaf를 읽었으면 구독을 옮긴다(resubscribeMovedLeaves). 다른 식은 읽는
   // leaf가 바뀌지 않아 모으지 않는다 - 모으면 slotValue가 읽을 때마다 push해 다시 세기가 느려진다.
   private runPartial = (exprInstanceIndex: number): unknown => {
@@ -785,12 +792,22 @@ export class ExprInstancePool {
     const expr = this.evaluator.exprBytes[globalExprIndex];
     const table = this.evaluator.skipTable(globalExprIndex) as TExprSkipTable;
     const cache = instance.cache as unknown[];
-    const changedVarMask = instance.pendingVarMask;
+    let changedVarMask = instance.pendingVarMask;
     instance.pendingVarMask = 0;
     this.graph.clearStale(exprInstanceIndex);
     if (instance.inputValues !== NO_INPUT_VALUES) {
       const { inputs } = this.exprInputs[globalExprIndex] as Extract<TExprInputs, { kind: "calc" }>;
-      this.linkCalcInputs(exprInstanceIndex, inputs);
+      let changedInputPositions = this.linkCalcInputs(exprInstanceIndex, inputs);
+      // 값이 바뀐 입력의 변수 비트를 켠다.
+      while (changedInputPositions !== 0) {
+        const inputPosition = 31 - Math.clz32(changedInputPositions);
+        changedVarMask |= 1 << table.inputPositionToVarNumber[inputPosition];
+        changedInputPositions &= ~(1 << inputPosition);
+      }
+    }
+    // 바뀐 leaf도 값이 바뀐 입력도 없으면 지난 값 그대로다.
+    if (changedVarMask === 0) {
+      return instance.lastValue;
     }
     // 변수 하나만 바뀌면 식 정의가 공유하는 표를 쓴다. 둘 이상이면 그 변수들을 모두 품지 않은 부분식의
     // 표를 만든다(부모가 같은 칸을 두 prop으로 넘긴 경우도 여기다).
