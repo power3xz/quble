@@ -93,18 +93,18 @@ test("배열 인덱스 접근의 요소 칸을 읽는 명령(READ_LEAF)도 변�
   // FIELD_AT은 operand(필드 거리)까지 2바이트다. 위치 0에서 식 전체(13), a[i].b(9), a[i].b의
   // leafIndex(7), a[i]의 leafIndex(6)가 시작한다.
   const table = tableOf(bytes(v(0), v(1), EXPR_ELEM_AT, EXPR_FIELD_AT, 0, EXPR_READ_LEAF, v(2), EXPR_ADD));
-  // 변수는 a(0), i(1), READ_LEAF(2), x(3)
+  // 변수는 a(0), i(1), ELEM_AT(2), READ_LEAF(3), x(4)
   assert.deepEqual(
     table.varNumberToInstrPoses,
-    [[0], [3], [9], [10]].map((p) => Uint8Array.from(p)),
+    [[0], [3], [6], [9], [10]].map((p) => Uint8Array.from(p)),
   );
   // i(3)가 바뀌면 a[i].b 전체와 루트가 i를 품어 건너뛸 것이 없다.
   assert.deepEqual(table.varNumberToSkipPastOps[1], {});
   // READ_LEAF가 읽는 요소 칸(9)이 바뀌면, 그 칸의 leafIndex를 내는 a[i].b의 앞부분(0~7)은 그대로라
   // 지난번 leafIndex를 쓰고 READ_LEAF만 다시 읽는다.
-  assert.deepEqual(table.varNumberToSkipPastOps[2], { 0: 7 });
+  assert.deepEqual(table.varNumberToSkipPastOps[3], { 0: 7 });
   // x(10)가 바뀌면 a[i].b(0~9)를 건너뛴다.
-  assert.deepEqual(table.varNumberToSkipPastOps[3], { 0: 9 });
+  assert.deepEqual(table.varNumberToSkipPastOps[4], { 0: 9 });
 });
 
 test("mightSkip은 바뀐 변수에 따라 건너뛸 부분식이 생길 수 있을 때만 참이다", () => {
@@ -113,11 +113,27 @@ test("mightSkip은 바뀐 변수에 따라 건너뛸 부분식이 생길 수 있
   assert.equal(tableOf(bytes(v(0), v(1), EXPR_SUB)).mightSkip, false);
 });
 
-test("hasIndexAccess는 식에 READ_LEAF가 있을 때만 참이다", () => {
-  // a[i].b + x
-  const indexed = tableOf(bytes(v(0), v(1), EXPR_ELEM_AT, EXPR_FIELD_AT, 0, EXPR_READ_LEAF, v(2), EXPR_ADD));
-  assert.equal(indexed.hasIndexAccess, true);
+test("hasIndexAccess는 식에 READ_LEAF나 ELEM_AT이 있을 때만 참이다", () => {
+  // 인덱스 접근 a[i].b는 주소 식 a[i]와 값 읽기 식 #0.b로 나뉜다.
+  //   주소 식      LOAD_VAR a LOAD_VAR i ELEM_AT
+  //   값 읽기 식   LOAD_INPUT 0 FIELD_AT 0 READ_LEAF
+  assert.equal(tableOf(bytes(v(0), v(1), EXPR_ELEM_AT)).hasIndexAccess, true);
+  assert.equal(tableOf(bytes(EXPR_LOAD_INPUT, 0, EXPR_FIELD_AT, 0, EXPR_READ_LEAF)).hasIndexAccess, true);
   assert.equal(tableOf(MIXED).hasIndexAccess, false);
+});
+
+test("ELEM_AT은 배열의 길이 칸을 읽는 변수다 - 길이 칸이 바뀌면 인덱스 식을 건너뛰고 ELEM_AT만 다시 센다", () => {
+  // 주소 식 rows[pivot + 1]
+  //   위치  0             3              6                8    9
+  //         LOAD_VAR rows LOAD_VAR pivot LOAD_SMALL_INT 1 ADD  ELEM_AT
+  const table = tableOf(bytes(v(0), v(1), EXPR_LOAD_SMALL_INT, 1, EXPR_ADD, EXPR_ELEM_AT));
+  // 변수는 rows(0), pivot(1), ELEM_AT(2)
+  assert.deepEqual(
+    table.varNumberToInstrPoses,
+    [[0], [3], [9]].map((p) => Uint8Array.from(p)),
+  );
+  // 길이 칸이 바뀌어도 pivot + 1(3~8)은 그대로라 지난번 값을 쓴다.
+  assert.deepEqual(table.varNumberToSkipPastOps[2], { 3: 8 });
 });
 
 test("operand가 붙은 FIELD_AT에서 끝나는 부분식을 건너뛰면 그 operand 다음 명령부터 이어 본다", () => {
@@ -127,20 +143,20 @@ test("operand가 붙은 FIELD_AT에서 끝나는 부분식을 건너뛰면 그 o
   const table = tableOf(
     bytes(v(0), v(1), EXPR_ELEM_AT, EXPR_FIELD_AT, 1, EXPR_READ_LEAF, v(2), v(3), EXPR_ADD, EXPR_ADD),
   );
-  // READ_LEAF가 읽는 요소 칸(9)이 바뀌면 a[i].b의 leafIndex(0~7)를 건너뛰고 9로 간다. 8은 FIELD_AT의
+  // READ_LEAF(변수 3)가 읽는 요소 칸(9)이 바뀌면 a[i].b의 leafIndex(0~7)를 건너뛰고 9로 간다. 8은 FIELD_AT의
   // operand 1이라 명령으로 읽으면 안 된다. 이어서 c + d(10~16)도 건너뛴다.
-  assert.deepEqual(table.varNumberToSkipPastOps[2], { 0: 7, 10: 16 });
+  assert.deepEqual(table.varNumberToSkipPastOps[3], { 0: 7, 10: 16 });
 });
 
-test("READ_LEAF는 둘이 같은 칸을 읽을 수 있어도 명령마다 따로 변수다", () => {
+test("READ_LEAF와 ELEM_AT은 둘이 같은 칸을 읽을 수 있어도 명령마다 따로 변수다", () => {
   // a[i].b + a[i].b
-  //   위치  0 LOAD_VAR a ... 9 READ_LEAF, 10 LOAD_VAR a ... 19 READ_LEAF, 20 ADD
+  //   위치  0 LOAD_VAR a ... 6 ELEM_AT ... 9 READ_LEAF, 10 LOAD_VAR a ... 16 ELEM_AT ... 19 READ_LEAF, 20 ADD
   const one = [v(0), v(1), EXPR_ELEM_AT, EXPR_FIELD_AT, 0, EXPR_READ_LEAF];
   const table = tableOf(bytes(...one, ...one, EXPR_ADD));
-  // a와 i는 두 번씩 나와 한 변수로 묶이고, READ_LEAF 둘은 따로다.
+  // a와 i는 두 번씩 나와 한 변수로 묶이고, ELEM_AT 둘과 READ_LEAF 둘은 따로다.
   assert.deepEqual(
     table.varNumberToInstrPoses,
-    [[0, 10], [3, 13], [9], [19]].map((p) => Uint8Array.from(p)),
+    [[0, 10], [3, 13], [6], [9], [16], [19]].map((p) => Uint8Array.from(p)),
   );
 });
 

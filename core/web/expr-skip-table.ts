@@ -1,5 +1,6 @@
 import {
   arityOf,
+  EXPR_ELEM_AT,
   EXPR_LOAD_ARRAY_LENGTH,
   EXPR_LOAD_INPUT,
   EXPR_LOAD_STRING_LENGTH,
@@ -60,6 +61,9 @@ export type TExprSkipTable = {
   //     칸을 읽어 같은 변수이고, LOAD_ARRAY_LENGTH a는 a 배열의 길이 칸을 읽어 다른 변수다.
   //   - READ_LEAF(배열 인덱스 접근 a[i].b에서 요소 칸을 읽는 명령)는 하나하나가 따로 변수다. 어느
   //     칸을 읽는지는 i에 따라 실행 중에 정해지지만, 읽는 명령의 위치는 바이트에 고정돼 있다.
+  //   - ELEM_AT(배열에서 i번째 요소의 시작 leafIndex를 내는 명령)도 하나하나가 따로 변수다. 그 배열의 길이
+  //     칸을 읽는다 - 요소가 빠지거나 더해지면 배열 칸의 값(arrayInfoIndex)은 그대로라, 길이 칸이 바뀌는
+  //     것으로 요소 위치가 바뀐 것을 안다. 어느 배열의 길이 칸인지는 READ_LEAF처럼 실행 중에 정해진다.
   //   - LOAD_INPUT(입력 식의 값을 올리는 명령)도 변수다. 칸을 읽지 않지만, 입력 식의 값이 바뀌면 칸이
   //     바뀐 것처럼 그 입력을 품지 않은 부분식을 건너뛴다. 같은 입력 자리를 읽으면 같은 변수다.
   //
@@ -80,7 +84,7 @@ export type TExprSkipTable = {
   // 바뀌면 0b101). 같은 식을 쓰는 인스턴스(@for 행마다 하나씩)가 같은 조합이면 같은 표를 쓰도록, 조합이
   // 처음 나올 때 buildSkipPastOpsOfVars가 담는다.
   varMaskToSkipPastOps: Map<number, TSkipPastOps>;
-  // 식에 READ_LEAF가 있는가. READ_LEAF는 읽는 leaf가 실행 중에 정해지는 유일한 명령이라, 이 식만 다시 셀 때
+  // 식에 READ_LEAF나 ELEM_AT이 있는가. 둘은 읽는 leaf가 실행 중에 정해지는 명령이라, 이 식만 다시 셀 때
   // 읽은 leaf가 바뀌었는지 견주어 구독을 옮긴다. 다른 명령이 읽는 leaf는 scope로 정해져 바뀌지 않는다.
   hasIndexAccess: boolean;
   // 바뀐 변수에 따라 건너뛸 부분식이 생길 수 있는가. 어느 변수가 바뀌어도 건너뛸 것이 없는 식(a - b, big > 50)은
@@ -95,6 +99,7 @@ const readsCell = (opcode: number) =>
   opcode === EXPR_LOAD_STRING_LENGTH ||
   opcode === EXPR_LOAD_ARRAY_LENGTH ||
   opcode === EXPR_READ_LEAF ||
+  opcode === EXPR_ELEM_AT ||
   opcode === EXPR_LOAD_INPUT;
 
 // varKey가 같으면 같은 변수다. 슬롯을 읽는 명령(LOAD_VAR, LOAD_STRING_LENGTH, LOAD_ARRAY_LENGTH)과
@@ -122,8 +127,8 @@ const varKey = (expr: Uint8Array, pc: number) => {
 const MAX_VARS = 32;
 
 // 어느 변수가 바뀌어도 건너뛸 부분식이 없는 식(a - b, big > 50)도 표를 만든다. 그 표의 skipPastOps는
-// 모두 비어 있고 mightSkip이 false다. 식 층은 표로 그 식에 READ_LEAF가 없는지(hasIndexAccess) 보고 읽기를
-// 모으지 않고 센다.
+// 모두 비어 있고 mightSkip이 false다. 식 층은 표로 그 식에 READ_LEAF와 ELEM_AT이 없는지(hasIndexAccess) 보고
+// 읽기를 모으지 않고 센다.
 // 변수가 32개를 넘는 식만 null이다. 바뀐 변수를 번호를 비트로 모은 32비트 정수로 다루기 때문이다.
 export const buildSkipTable = (expr: Uint8Array): TExprSkipTable | null => {
   const len = expr.length;
@@ -135,7 +140,7 @@ export const buildSkipTable = (expr: Uint8Array): TExprSkipTable | null => {
   let opCount = 0;
 
   // pc의 명령이 읽는 칸의 변수 번호. 처음 나온 칸이면 새 번호를 준다.
-  //   READ_LEAF는 읽는 칸이 실행 중에 정해져 서로 비교할 수 없으므로 늘 새 번호다.
+  //   READ_LEAF와 ELEM_AT은 읽는 칸이 실행 중에 정해져 서로 비교할 수 없으므로 늘 새 번호다.
   //   슬롯을 읽는 명령과 LOAD_INPUT은 varKey가 같으면 같은 번호다.
   const varNumberByKey = new Map<number, number>();
   const newVar = () => {
@@ -143,7 +148,7 @@ export const buildSkipTable = (expr: Uint8Array): TExprSkipTable | null => {
     return positions.length - 1;
   };
   const varNumberOf = (pc: number) => {
-    if (expr[pc] === EXPR_READ_LEAF) {
+    if (expr[pc] === EXPR_READ_LEAF || expr[pc] === EXPR_ELEM_AT) {
       return newVar();
     }
     const key = varKey(expr, pc);
@@ -177,7 +182,7 @@ export const buildSkipTable = (expr: Uint8Array): TExprSkipTable | null => {
   let hasIndexAccess = false;
   for (let pc = 0; pc < len; pc += instrSize(expr[pc])) {
     const opcode = expr[pc];
-    if (opcode === EXPR_READ_LEAF) {
+    if (opcode === EXPR_READ_LEAF || opcode === EXPR_ELEM_AT) {
       hasIndexAccess = true;
     }
     if (readsCell(opcode)) {

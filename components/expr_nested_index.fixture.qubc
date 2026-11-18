@@ -6,7 +6,8 @@ component ExprNestedIndex {
   }
   events {
     REMOVE_FIRST_COLUMN({})
-    REMOVE_FIRST_CARD({})
+    REMOVE_FIRST_CARD({ lane })
+    REMOVE_FIRST_CARD_THEN_PUSH({})
     REPLACE_COLUMNS({})
     SWAP_COLUMNS({})
     SHRINK_FIRST_COLUMN({})
@@ -18,6 +19,7 @@ component ExprNestedIndex {
       button(class="shrink-first-column" @click:SHRINK_FIRST_COLUMN) { "shrink column" }
       button(class="remove-first-column" @click:REMOVE_FIRST_COLUMN) { "remove column" }
       button(class="remove-first-card" @click:REMOVE_FIRST_CARD) { "remove card" }
+      button(class="remove-first-card-then-push" @click:REMOVE_FIRST_CARD_THEN_PUSH) { "remove card then push" }
       p(class="card") { ${columns[lane].cards[seat].title} }
     }
   }

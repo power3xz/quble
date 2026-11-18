@@ -242,9 +242,15 @@ export class ExprEvaluator {
           break;
         // 인덱스 접근 - 값 대신 leafIndex를 올린다. 요소 위치는 인덱스를 세어 봐야 정해진다.
         // 요소가 없는 인덱스(범위 밖, 음수, 정수 아님)는 에러다 - 범위는 핸들러 로직이 지킨다.
+        //
+        // 구독은 배열의 길이 칸(sizeLeafIndex)에 건다. 요소가 빠지거나 더해지면 같은 인덱스가 다른 요소를
+        // 가리키게 되는데, 배열 칸의 값(arrayInfoIndex)은 그대로라 길이 칸이 바뀌는 것으로 안다. 아직 없으면
+        // LOAD_ARRAY_LENGTH처럼 여기서 확보한다. 범위 밖이어도 구독은 건다 - 요소가 더해져 범위 안이 되면 다시 센다.
         case EXPR_ELEM_AT: {
           const i = exprStack[--sp] as number;
           const info = this.arrayPool.entries[exprStack[--sp] as number];
+          info.sizeLeafIndex ??= this.store.alloc([info.elemStartLeafIndices.length]);
+          reads?.push(info.sizeLeafIndex, at);
           const start = info.elemStartLeafIndices[i];
           if (start === undefined) {
             throw new RangeError(`index ${i} out of range (length ${info.elemStartLeafIndices.length})`);
