@@ -7,7 +7,7 @@
 
 import { FV_CONST, FV_EXPR, type TExprInputs, type TRef } from "./decode.ts";
 import { type ExprEvaluator, NO_INPUT_VALUES, SKIP_NOTHING } from "./expr-eval.ts";
-import { buildSkipPastOpsOfVars, type TExprSkipTable } from "./expr-skip-table.ts";
+import { buildSkipPastOpsOfTriggers, type TExprSkipTable } from "./expr-skip-table.ts";
 import type { LeafStoreSubject } from "./leaf-store.ts";
 import { Pool } from "./pool-allocator.ts";
 import { EDGE_CHOOSE, EDGE_GROUP, EDGE_INPUT, LABEL_THEN, RuntimeGraph } from "./runtime-graph.ts";
@@ -27,7 +27,7 @@ export type TExprInstance = {
   // 직전에 돌려준 값.
   lastValue: unknown;
   // 마지막으로 센 뒤 바뀐 변수 자리의 비트. readLeaves[n]이 바뀌면 n번 비트를, 입력 자리 i의 입력 인스턴스가 다시 셀
-  // 인스턴스가 되면 그 입력의 변수 번호(inputPositionToVarNumber[i]) 비트를 켠다. flush의 push가 켜고, 0이
+  // 인스턴스가 되면 그 입력의 변수 번호(inputPositionToTriggerNumber[i]) 비트를 켠다. flush의 push가 켜고, 0이
   // 아니면 다시 셀 인스턴스다. 셀 때 이 비트로 건너뛰기 표를 고르고 0으로 지운다. pull이 평가하지 않은 쉬는
   // 인스턴스는 마스크가 다시 붙을 때까지 남는다(recountPending).
   pendingVarMask: number;
@@ -443,7 +443,7 @@ export class ExprInstancePool {
       const table = this.evaluator.skipTable(globalExprIndex) as TExprSkipTable;
       const evaluated = this.evaluator.evalExpr(expr, pairs, table, cache, instance.inputValues);
       value = evaluated.value;
-      instance.readLeaves = evaluated.varNumberToLeafIndex;
+      instance.readLeaves = evaluated.triggerNumberToLeafIndex;
     }
     instance.lastValue = value;
     return value;
@@ -801,7 +801,7 @@ export class ExprInstancePool {
       // 값이 바뀐 입력의 변수 비트를 켠다.
       while (changedInputPositions !== 0) {
         const inputPosition = 31 - Math.clz32(changedInputPositions);
-        changedVarMask |= 1 << table.inputPositionToVarNumber[inputPosition];
+        changedVarMask |= 1 << table.inputPositionToTriggerNumber[inputPosition];
         changedInputPositions &= ~(1 << inputPosition);
       }
     }
@@ -813,8 +813,8 @@ export class ExprInstancePool {
     // 표를 만든다(부모가 같은 칸을 두 prop으로 넘긴 경우도 여기다).
     const skipPastOps =
       (changedVarMask & (changedVarMask - 1)) === 0
-        ? table.varNumberToSkipPastOps[31 - Math.clz32(changedVarMask)]
-        : buildSkipPastOpsOfVars(table, expr, changedVarMask);
+        ? table.triggerNumberToSkipPastOps[31 - Math.clz32(changedVarMask)]
+        : buildSkipPastOpsOfTriggers(table, expr, changedVarMask);
     if (!table.hasIndexAccess) {
       instance.lastValue = this.evaluator.reevalExpr(
         expr,
@@ -848,12 +848,12 @@ export class ExprInstancePool {
     const { readLeaves } = this.pool.entries[exprInstanceIndex];
     for (let i = 0; i < reads.length; i += 2) {
       const leafIndex = reads[i];
-      const varNumber = table.instrPosToVarNumber[reads[i + 1]];
-      const previous = readLeaves[varNumber];
+      const triggerNumber = table.instrPosToTriggerNumber[reads[i + 1]];
+      const previous = readLeaves[triggerNumber];
       if (previous === leafIndex) {
         continue;
       }
-      readLeaves[varNumber] = leafIndex;
+      readLeaves[triggerNumber] = leafIndex;
       if (previous >= 0 && !readLeaves.includes(previous)) {
         this.unsubscribeDerive(previous, exprInstanceIndex);
       }

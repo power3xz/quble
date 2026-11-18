@@ -99,7 +99,7 @@ export class ExprEvaluator {
     this.arrayPool = arrayPool;
   }
 
-  // 식 정의당 건너뛰기 표 하나. 같은 globalExprIndex면 같은 표를 돌려준다. 변수가 32개를 넘는 식은
+  // 식 정의당 건너뛰기 표 하나. 같은 globalExprIndex면 같은 표를 돌려준다. trigger가 32개를 넘는 식은
   // null이고, 그것도 담아 두어 다시 판정하지 않는다.
   skipTable = (globalExprIndex: number): TExprSkipTable | null => {
     let table = this.exprTables[globalExprIndex];
@@ -110,19 +110,19 @@ export class ExprEvaluator {
     return table;
   };
 
-  // 식을 처음부터 센다. 값과 함께, 변수(expr-skip-table.ts)마다 읽은 leafIndex(varNumberToLeafIndex)를 낸다.
+  // 식을 처음부터 센다. 값과 함께, trigger(expr-skip-table.ts)마다 읽은 leafIndex(triggerNumberToLeafIndex)를 낸다.
   // 연산 결과는 cache에 써 둔다.
   //
   // 읽은 leafIndex는 구독할 칸이다. 세어 보지 않고는 알 수 없어 값과 함께 나온다 - 인덱스 접근은
   // 어느 요소를 읽는지가 인덱스를 세어 봐야 정해진다. 범위 밖 에러로 식이 중간에 멈추면 못 읽은
-  // 변수는 -1이다.
+  // trigger는 -1이다.
   //
   // ((a + b) * c) - (d + e)에서 a~e가 leafIndex 20~24를 읽는 인스턴스
-  //   varNumberToLeafIndex [20, 21, 22, 23, 24]
+  //   triggerNumberToLeafIndex [20, 21, 22, 23, 24]
   // 부모가 d와 e에 같은 칸 23을 넘긴 인스턴스
-  //   varNumberToLeafIndex [20, 21, 22, 23, 23]
+  //   triggerNumberToLeafIndex [20, 21, 22, 23, 23]
   //
-  // leaf 기준(leaf마다 읽는 변수 목록)이 아니라 변수 기준이라, 길이가 식 정의로 정해져 처음부터 맞게
+  // leaf 기준(leaf마다 읽는 trigger 목록)이 아니라 trigger 기준이라, 길이가 식 정의로 정해져 처음부터 맞게
   // 잡는다. 빈 배열에 push로 채우면 V8이 늘어날 몫까지 잡아 1만 행에서 쓰지 않는 용량이 크게 남는다.
   evalExpr = (
     expr: Uint8Array,
@@ -130,14 +130,14 @@ export class ExprEvaluator {
     table: TExprSkipTable,
     cache: unknown[],
     inputValues: readonly unknown[],
-  ): { value: unknown; varNumberToLeafIndex: number[] } => {
+  ): { value: unknown; triggerNumberToLeafIndex: number[] } => {
     const reads: number[] = [];
     const value = this.runExpr(expr, pairs, table, cache, SKIP_NOTHING, reads, inputValues);
-    const varNumberToLeafIndex: number[] = new Array(table.varNumberToInstrPoses.length).fill(-1);
+    const triggerNumberToLeafIndex: number[] = new Array(table.triggerNumberToInstrPoses.length).fill(-1);
     for (let i = 0; i < reads.length; i += 2) {
-      varNumberToLeafIndex[table.instrPosToVarNumber[reads[i + 1]]] = reads[i];
+      triggerNumberToLeafIndex[table.instrPosToTriggerNumber[reads[i + 1]]] = reads[i];
     }
-    return { value, varNumberToLeafIndex };
+    return { value, triggerNumberToLeafIndex };
   };
 
   // 식을 다시 센다. skipPastOps에 적힌 부분식은 계산하지 않고 cache의 지난번 값을 쓴다. reads가 있으면 실제로
@@ -159,7 +159,7 @@ export class ExprEvaluator {
   //   - 잎 명령 위치 at에 skipPastOps[at]이 있으면, 그 연산까지를 계산하지 않고 cache에 든 그 연산의
   //     지난번 값을 올린 뒤 그 연산 다음 명령으로 간다.
   //   - 연산 결과는 cache[table.opInstrPosToCacheIndex[연산 위치]]에 써 둔다. 다음에 건너뛸 때 이 값을 쓴다.
-  //     표가 없는 식(변수가 32개를 넘는 식)은 cache도 없어(null) 쓰지 않는다.
+  //     표가 없는 식(trigger가 32개를 넘는 식)은 cache도 없어(null) 쓰지 않는다.
   //   - reads가 있으면 store 칸을 읽을 때마다 leafIndex와 읽은 명령의 위치를 이어 붙인다. a + b에서
   //     a, b가 칸 20, 21이면 [20, 0, 21, 3]. 식 층이 읽은 leaf를 구독하고, 다시 센 뒤 읽은 leaf가 바뀌었으면
   //     구독을 옮기는 데 쓴다.
