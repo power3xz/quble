@@ -245,7 +245,7 @@ export class ExprEvaluator {
         //
         // 구독은 배열의 길이 칸(sizeLeafIndex)에 건다. 요소가 빠지거나 더해지면 같은 인덱스가 다른 요소를
         // 가리키게 되는데, 배열 칸의 값(arrayInfoIndex)은 그대로라 길이 칸이 바뀌는 것으로 안다. 아직 없으면
-        // LOAD_ARRAY_LENGTH처럼 여기서 확보한다. 범위 밖이어도 구독은 건다 - 요소가 더해져 범위 안이 되면 다시 센다.
+        // LOAD_ARRAY_LENGTH처럼 여기서 확보한다.
         case EXPR_ELEM_AT: {
           const i = exprStack[--sp] as number;
           const info = this.arrayPool.entries[exprStack[--sp] as number];
