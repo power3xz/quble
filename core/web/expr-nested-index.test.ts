@@ -158,6 +158,9 @@ test("안쪽 배열의 앞 요소를 제거하고 같은 핸들러에서 요소�
   assert.equal(card(), "b");
   set(SEAT, 1);
   assert.equal(card(), "x", "더한 요소를 읽는다");
+  // x는 지운 카드 a의 leaf(titleLeaf(0, 0))를 다시 사용한다.
+  set(titleLeaf(0, 0), "x2");
+  assert.equal(card(), "x2", "더한 요소의 leaf 변경이 닿는다");
 });
 
 // setArray는 겹치는 앞자리의 요소 leaf에 새 값을 기록한다 - 요소 자리는 그대로라 읽던 leaf에 새 값이 온다.
