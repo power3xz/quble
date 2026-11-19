@@ -33,6 +33,9 @@ export class RuntimeGraph {
   private activeEdges: number[] = [];
   // 노드 번호로 인덱싱한다. 한 번도 설정하지 않은 노드는 undefined다.
   private values: unknown[] = [];
+  // 노드 번호로 인덱싱한다. 노드의 값을 그래프 밖으로 꺼내 쓰는 쪽(observer) 수다. 지금 observer는 식 인스턴스를 든
+  // 가지(DOM)다. 한 번도 더하지 않은 노드는 undefined다.
+  private observerCounts: number[] = [];
 
   addEdge = (startNode: number, endNode: number, kind: TEdgeKind, label: number): void => {
     addToList(this.outgoing[kind], startNode, endNode, label);
@@ -68,6 +71,18 @@ export class RuntimeGraph {
   setValue = (node: number, value: unknown): void => {
     this.values[node] = value;
   };
+
+  // observer가 노드를 볼 때 하나 더하고 놓을 때 하나 뺀다. 노드 번호를 반납할 때는 observer가 모두 놓아 0이라, 번호를
+  // 재사용한 노드가 옛 수를 물려받지 않는다.
+  addObserver = (node: number): void => {
+    this.observerCounts[node] = this.observerCountOf(node) + 1;
+  };
+
+  removeObserver = (node: number): void => {
+    this.observerCounts[node]--;
+  };
+
+  observerCountOf = (node: number): number => this.observerCounts[node] ?? 0;
 
   // node로 들어오는 값 입력 간선 중 활성인 것을 label(입력 자리)의 비트로 정한다. 표시는 활성 간선으로만 올라간다.
   // 간선마다 두지 않고 끝점에 두는 이유는 바꾸는 비용이다. 공유 cond가 뒤집혀 1000행의 삼항이 갈래를 바꿀 때, 간선마다
@@ -116,6 +131,7 @@ export class RuntimeGraph {
     this.stale.length = 0;
     this.activeEdges.length = 0;
     this.values.length = 0;
+    this.observerCounts.length = 0;
   };
 }
 

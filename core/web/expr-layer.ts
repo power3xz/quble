@@ -33,8 +33,6 @@ export type TExprInstance = {
   resultLeaf: number | undefined;
   // 이 식 인스턴스가 있는 scope. 늘 식의 level과 같은 깊이의 scope다.
   scopeUid: number;
-  // 이 식 인스턴스를 든 가지 수.
-  heldByBranchCount: number;
   // 계산 식이 셀 때 평가기에 넘기는 입력 값. inputValues[i]가 입력 자리 i에 연결한 입력 인스턴스의 값이다. 입력이 없거나
   // 아직 연결하기 전이면 NO_INPUT_VALUES다. 처음 셀 때 한 번 만들고 셀 때마다 자리를 덮어쓴다.
   inputValues: unknown[];
@@ -127,7 +125,6 @@ export class ExprInstancePool {
       pendingTriggerMask: 0,
       resultLeaf: undefined,
       scopeUid,
-      heldByBranchCount: 0,
       inputValues: NO_INPUT_VALUES,
     };
     return this.pool.alloc(instance);
@@ -194,10 +191,9 @@ export class ExprInstancePool {
     const { recountExprInstanceIndices } = this;
     const { graph } = this;
     for (const exprInstanceIndex of recountExprInstanceIndices) {
-      const instance = this.pool.entries[exprInstanceIndex];
-      // 입력으로만 쓰이는 인스턴스(가지가 들지 않음)는 그 값을 읽는 식 인스턴스가 셀 때 요청한다. 고르지 않은 갈래면
+      // 입력으로만 쓰이는 인스턴스(observer가 없음)는 그 값을 읽는 식 인스턴스가 셀 때 요청한다. 고르지 않은 갈래면
       // 요청하지 않아 세지 않는다.
-      if (instance.heldByBranchCount === 0) {
+      if (graph.observerCountOf(exprInstanceIndex) === 0) {
         continue;
       }
       try {
@@ -226,16 +222,15 @@ export class ExprInstancePool {
   // 시작점이 평가 대상인지까지 보는 이유는 겹친 @if다. `[c1] --(then)--> [c2] --(then)--> [x]`에서 c1이 false면 c2는
   // 평가하지 않아 노드 값이 낡았다. 그 낡은 값이 then과 맞아도 x를 평가하면 안 된다.
   //
-  // @if 가지나 개수 @for의 행 가지는 식 인스턴스를 가질 때 heldByBranchCount 하나와 간선 하나를 더한다. 두 종류의
-  // 간선 수를 합해 heldByBranchCount보다 작으면 조건 없이 가진 가지가 있다는 뜻이라 간선을 보지 않고 평가 대상이다.
+  // @if 가지나 개수 @for의 행 가지는 식 인스턴스를 가질 때 observer 하나와 간선 하나를 더한다. 두 종류의 간선 수를
+  // 합해 observer 수보다 작으면 조건 없이 가진 가지가 있다는 뜻이라 간선을 보지 않고 평가 대상이다.
   private request = (exprInstanceIndex: number): boolean => {
-    const instance = this.pool.entries[exprInstanceIndex];
     const chooseIncoming = this.graph.incomingOf(exprInstanceIndex, EDGE_CHOOSE);
     const groupIncoming = this.graph.incomingOf(exprInstanceIndex, EDGE_GROUP);
     const edgeCount = ((chooseIncoming?.length ?? 0) + (groupIncoming?.length ?? 0)) / 2;
     if (
       edgeCount > 0 &&
-      edgeCount === instance.heldByBranchCount &&
+      edgeCount === this.graph.observerCountOf(exprInstanceIndex) &&
       !this.someEdgeChooses(chooseIncoming) &&
       !this.someRowInCount(groupIncoming)
     ) {
@@ -315,7 +310,7 @@ export class ExprInstancePool {
         const reached = this.staleReached;
         this.graph.markStaleDownstream(exprInstanceIndex, reached);
         for (const output of reached) {
-          if (this.pool.entries[output].heldByBranchCount > 0) {
+          if (this.graph.observerCountOf(output) > 0) {
             this.recountExprInstanceIndices.push(output);
           }
         }
@@ -617,13 +612,14 @@ export class ExprInstancePool {
   // 결과 leaf를 구독하려고 읽는다.
   resultLeafOf = (exprInstanceIndex: number): number | undefined => this.pool.entries[exprInstanceIndex].resultLeaf;
 
+  // 가지를 식 인스턴스의 observer로 더한다.
   retainByBranch = (exprInstanceIndex: number): void => {
-    this.pool.entries[exprInstanceIndex].heldByBranchCount++;
+    this.graph.addObserver(exprInstanceIndex);
   };
 
-  // heldByBranchCount를 하나 줄이고, 식도 읽지 않으면 반납한다(freeIfUnheld).
+  // observer를 하나 빼고, 식도 읽지 않으면 반납한다(freeIfUnheld).
   releaseByBranch = (exprInstanceIndex: number): void => {
-    this.pool.entries[exprInstanceIndex].heldByBranchCount--;
+    this.graph.removeObserver(exprInstanceIndex);
     this.freeIfUnheld(exprInstanceIndex);
   };
 
@@ -644,7 +640,10 @@ export class ExprInstancePool {
   // 그때까지 건 간선이 그래프에 있어 여기서 놓인다.
   private freeIfUnheld = (exprInstanceIndex: number): void => {
     const instance = this.pool.entries[exprInstanceIndex];
-    if (instance.heldByBranchCount > 0 || this.graph.outgoingOf(exprInstanceIndex, EDGE_INPUT) !== undefined) {
+    if (
+      this.graph.observerCountOf(exprInstanceIndex) > 0 ||
+      this.graph.outgoingOf(exprInstanceIndex, EDGE_INPUT) !== undefined
+    ) {
       return;
     }
     this.unsubscribeInputs(exprInstanceIndex);

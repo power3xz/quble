@@ -233,6 +233,27 @@ test("clear하면 노드 값도 없어진다", () => {
   assert.equal(graph.valueOf(1), undefined);
 });
 
+test("observer 수는 더하고 뺀 만큼이고, 한 번도 더하지 않은 노드는 0이다", () => {
+  const graph = new RuntimeGraph();
+
+  graph.addObserver(1);
+  graph.addObserver(1);
+  graph.removeObserver(1);
+
+  assert.equal(graph.observerCountOf(1), 1);
+  assert.equal(graph.observerCountOf(0), 0);
+});
+
+test("clear하면 observer 수도 0이 된다", () => {
+  const graph = new RuntimeGraph();
+  graph.addObserver(1);
+  assert.equal(graph.observerCountOf(1), 1);
+
+  graph.clear();
+
+  assert.equal(graph.observerCountOf(1), 0);
+});
+
 test("clear하면 모든 종류의 간선이 없어진다", () => {
   const graph = new RuntimeGraph();
   graph.addEdge(0, 1, EDGE_CHOOSE, LABEL_THEN);

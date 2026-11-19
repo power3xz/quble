@@ -216,7 +216,7 @@ test("고르기 간선이 둘이면 그중 하나만 맞아도 끝점을 평가�
   const firstCond = make(COND_EXPR, FIRST_COND_LEAF);
   const secondCond = make(COND_EXPR, SECOND_COND_LEAF);
   const sharedBody = make(TIMES_TEN_EXPR, VALUE_LEAF);
-  // firstCond 아래 가지와 secondCond 아래 가지가 sharedBody를 함께 가진다. 가지마다 heldByBranchCount 하나와 간선
+  // firstCond 아래 가지와 secondCond 아래 가지가 sharedBody를 함께 가진다. 가지마다 observer 하나와 간선
   // 하나다.
   exprs.retainByBranch(sharedBody.exprInstanceIndex);
   exprs.graph.addEdge(firstCond.exprInstanceIndex, sharedBody.exprInstanceIndex, EDGE_CHOOSE, LABEL_THEN);
@@ -231,7 +231,7 @@ test("고르기 간선이 둘이면 그중 하나만 맞아도 끝점을 평가�
 });
 
 test("조건 없는 가지가 함께 가진 식 인스턴스는 고르기 간선의 시작점이 false여도 평가한다", () => {
-  // `${body}`가 root와 `@if (cond) { ${body} }`에 함께 있는 경우다. heldByBranchCount는 2, 간선은 @if 가지의 하나다.
+  // `${body}`가 root와 `@if (cond) { ${body} }`에 함께 있는 경우다. observer 수는 2, 간선은 @if 가지의 하나다.
   const COND_LEAF = 0;
   const VALUE_LEAF = 1;
   const { store, exprs, make } = setup([true, 1]);

@@ -72,7 +72,7 @@ test("create는 가지도 식도 붙들지 않은 인스턴스를 만든다", ()
   const pool = poolOf(fixture.store, [fixture.expr]);
   const exprInstanceIndex = pool.create(0, fixture.pairs, SCOPE_UID);
   const instance = pool.pool.entries[exprInstanceIndex];
-  assert.equal(instance.heldByBranchCount, 0);
+  assert.equal(pool.graph.observerCountOf(exprInstanceIndex), 0);
   assert.equal(pool.graph.outgoingOf(exprInstanceIndex, EDGE_INPUT), undefined, "이 값을 읽는 식이 없다");
   assert.equal(instance.scopeUid, SCOPE_UID);
 });
@@ -204,12 +204,12 @@ test("recountPending은 쉬는 동안 바뀐 입력으로 세어 결과 leaf에 
   assert.equal(pool.pool.entries[exprInstanceIndex].pendingTriggerMask, 0, "세고 마스크를 지운다");
 });
 
-test("release는 heldByBranchCount가 0이 될 때 결과 leaf와 풀 번호를 반납한다", () => {
+test("release는 observer 수가 0이 될 때 결과 leaf와 풀 번호를 반납한다", () => {
   const { pool, exprInstanceIndex, store } = build(sum());
   pool.retainByBranch(exprInstanceIndex);
 
   pool.releaseByBranch(exprInstanceIndex);
-  assert.equal(pool.pool.entries[exprInstanceIndex].heldByBranchCount, 1, "하나 남았으니 살아 있다");
+  assert.equal(pool.graph.observerCountOf(exprInstanceIndex), 1, "하나 남았으니 살아 있다");
   assert.deepEqual(pool.pool.free, []);
 
   pool.releaseByBranch(exprInstanceIndex);
