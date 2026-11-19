@@ -135,6 +135,21 @@ test("쉬는 식 인스턴스는 입력이 바뀌어도 세지 않고 바뀐 tri
   );
 });
 
+// 다시 셀 인스턴스인지는 그래프의 낡음 표시 하나로 판정한다. 읽는 leaf가 바뀐 것도 입력이 낡은 것과 같이 표시한다.
+test("읽는 leaf가 바뀐 쉬는 식 인스턴스는 그래프에 낡음 표시가 켜지고, 세면 지운다", () => {
+  const { pool, exprInstanceIndex, store } = build(sum());
+  pool.subscribeInputs(exprInstanceIndex);
+  const wake = rest(pool, store, exprInstanceIndex);
+  assert.equal(pool.graph.isStale(exprInstanceIndex), false);
+
+  store.set(0, 10);
+  assert.equal(pool.graph.isStale(exprInstanceIndex), true);
+
+  wake();
+  pool.recountPending(exprInstanceIndex);
+  assert.equal(pool.graph.isStale(exprInstanceIndex), false);
+});
+
 test("pendingTriggerMask가 이미 0이 아닌 식 인스턴스는 push가 다시 셀 목록에 넣지 않는다", () => {
   const { pool, exprInstanceIndex, store } = build(sum());
   pool.subscribeInputs(exprInstanceIndex);

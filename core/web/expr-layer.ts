@@ -42,11 +42,6 @@ export type TExprInstance = {
   inputValues: unknown[];
 };
 
-// 다시 셀 식 인스턴스인가 - 읽는 leaf가 바뀌었거나(pendingTriggerMask) 연결한 입력 인스턴스 중 다시 세야 할 것이 있다
-// (그래프의 낡음 표시).
-const needsRecount = (instance: TExprInstance, graph: RuntimeGraph, exprInstanceIndex: number): boolean =>
-  instance.pendingTriggerMask !== 0 || graph.isStale(exprInstanceIndex);
-
 // 공유 맵에 없다는 뜻. 식 인스턴스 번호를 돌려주는 findShared가 쓴다.
 export const NOT_SHARED = -1;
 
@@ -214,7 +209,7 @@ export class ExprInstancePool {
           graph.incomingOf(exprInstanceIndex, EDGE_GROUP) !== undefined
         ) {
           this.request(exprInstanceIndex);
-        } else if (needsRecount(instance, graph, exprInstanceIndex)) {
+        } else if (graph.isStale(exprInstanceIndex)) {
           this.recount(exprInstanceIndex);
         }
       } catch (error) {
@@ -226,7 +221,7 @@ export class ExprInstancePool {
 
   // 식 인스턴스가 평가 대상이면 true를 돌려준다. 들어오는 고르기 간선이나 묶음 간선이 있으면 시작점을 먼저 요청하고,
   // 시작점이 평가 대상이면서 그 값이 label과 맞는 간선이 하나라도 있어야 평가 대상이다. 평가 대상이고 다시 셀
-  // 인스턴스(needsRecount)면 다시 평가한다. 평가 대상이 아니면 표시를 그대로 둔다 - 나중에 조건이 맞을 때 그 표시로
+  // 인스턴스(그래프의 낡음 표시)면 다시 평가한다. 평가 대상이 아니면 표시를 그대로 둔다 - 나중에 조건이 맞을 때 그 표시로
   // 평가한다.
   //
   // 시작점이 평가 대상인지까지 보는 이유는 겹친 @if다. `[c1] --(then)--> [c2] --(then)--> [x]`에서 c1이 false면 c2는
@@ -247,7 +242,7 @@ export class ExprInstancePool {
     ) {
       return false;
     }
-    if (needsRecount(instance, this.graph, exprInstanceIndex)) {
+    if (this.graph.isStale(exprInstanceIndex)) {
       this.recount(exprInstanceIndex);
     }
     return true;
@@ -296,8 +291,9 @@ export class ExprInstancePool {
   };
 
   // 식 인스턴스에 바뀐 leaf를 표시한다. readLeaves에서 leafIndex인 자리의 비트를 pendingTriggerMask에 켠다. 마스크가
-  // 0이었으면 recountExprInstanceIndices에 넣고 그 값을 읽는 식 인스턴스로 표시를 올린다. 같은 leaf를 두 trigger가
-  // 읽으면(부모가 같은 칸을 두 prop으로 넘긴 경우) 두 비트를 켠다.
+  // 0이었으면 그래프에 낡음 표시를 켜고, recountExprInstanceIndices에 넣고, 그 값을 읽는 식 인스턴스로 표시를 올린다.
+  // 다시 셀 인스턴스인지는 낡음 표시 하나로 판정하고, 마스크는 어느 trigger가 바뀌었는지만 담는다. 같은 leaf를 두
+  // trigger가 읽으면(부모가 같은 칸을 두 prop으로 넘긴 경우) 두 비트를 켠다.
   //
   // 낡음 표시만 켜져 있던 인스턴스도 마스크가 0이라 목록에 다시 든다. 셀 때 표시를 지우므로
   // 두 번 세지 않고, 위로 올리는 표시도 이미 표시된 인스턴스에서 멈춘다.
@@ -311,6 +307,7 @@ export class ExprInstancePool {
       }
     }
     if (wasZero && instance.pendingTriggerMask !== 0) {
+      this.graph.markStale(exprInstanceIndex);
       this.recountExprInstanceIndices.push(exprInstanceIndex);
       // 읽는 식이 없는 인스턴스가 대부분이다. 호출 전에 걸러 두면 V8이 flush에 markOutputInstances를 inline하지 않아,
       // flush의 inline 한도가 recount에 남는다.
@@ -335,12 +332,11 @@ export class ExprInstancePool {
       if (!this.graph.isEdgeActive(output, outgoing[i + 1])) {
         continue;
       }
-      const outputInstance = this.pool.entries[output];
-      if (needsRecount(outputInstance, this.graph, output)) {
+      if (this.graph.isStale(output)) {
         continue;
       }
       this.graph.markStale(output);
-      if (outputInstance.heldByBranchCount > 0) {
+      if (this.pool.entries[output].heldByBranchCount > 0) {
         this.recountExprInstanceIndices.push(output);
       }
       const outputOutgoing = this.graph.outgoingOf(output, EDGE_INPUT);
