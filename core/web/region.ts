@@ -20,7 +20,7 @@ import type { TScopeParentPool } from "./scope-uid.ts";
 // 트리 순회는 detach/attach가 전담).
 //
 // 떼고 붙일 때 풀고 거는 것은 가지의 통지 구독뿐이다. 식 인스턴스의 파생 구독은 인스턴스를 만들 때 걸고 반납할
-// 때 풀므로, 쉬는 가지의 식 인스턴스도 바뀐 입력을 pendingVarMask에 모은다(expr-layer.ts).
+// 때 풀므로, 쉬는 가지의 식 인스턴스도 바뀐 입력을 pendingTriggerMask에 모은다(expr-layer.ts).
 
 // leaf-store.ts가 export하는 LeafStoreSubject와 동일 계약을 여기서 다시 정의한다(순환 import
 // 회피). leafIndex가 유일한 접근 축 - path/leafOf는 진입점 plant로 없어졌다.
@@ -135,7 +135,7 @@ const teardownBranchSubs = (store: Store, branch: TBranch): void => {
 // 붙을 때는 build가 방금 현재 값으로 채웠으니 부르지 않는다 - 부르면 같은 값을 두 번 쓴다.
 //
 // 통지 구독을 걸고 놓친 값을 따라잡은 뒤에 식 인스턴스를 센다(exprs.recountPending). 쉬는 동안 입력이 바뀐 식
-// 인스턴스만 세어 결과 leaf를 맞추고 통지한다. 셀지는 가지가 아니라 식 인스턴스의 pendingVarMask가 정한다 - 공유한
+// 인스턴스만 세어 결과 leaf를 맞추고 통지한다. 셀지는 가지가 아니라 식 인스턴스의 pendingTriggerMask가 정한다 - 공유한
 // 인스턴스는 처음 붙는 가지에도 낡은 결과 leaf를 줄 수 있다. `${rows[cursor].title}`에서 꺼진 동안 cursor가
 // 바뀌었으면 세는 동안 READ_LEAF가 읽는 leafIndex가 바뀐 것을 보고 구독을 풀고 다시 건다.
 const restoreBranchSubs = (store: Store, exprs: TExprInstanceLayer, branch: TBranch): void => {

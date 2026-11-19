@@ -224,18 +224,18 @@ test("batch에서 cursor와 x가 함께 바뀌면 최종 값 하나만 쓰고 �
   assert.equal(textOf("index"), "250", "옛 요소의 score는 더는 읽지 않는다");
 });
 
-// flush는 push(바뀐 leaf를 읽는 인스턴스마다 바뀐 변수 자리를 pendingVarMask에 누적)를 모두 끝낸 뒤 pull(표시된
-// 인스턴스를 그 마스크로 센 뒤 마스크를 0으로 지움)을 한다. 마스크가 남으면 다음 flush가 이번에 바뀌지 않은 변수까지
+// flush는 push(바뀐 leaf를 읽는 인스턴스마다 바뀐 trigger 자리를 pendingTriggerMask에 누적)를 모두 끝낸 뒤 pull(표시된
+// 인스턴스를 그 마스크로 센 뒤 마스크를 0으로 지움)을 한다. 마스크가 남으면 다음 flush가 이번에 바뀌지 않은 trigger까지
 // 바뀐 것으로 보고 센다. 마스크가 켜지는지는 위의 부분 재평가 테스트가 본다 - 켜지지 않으면 식을 세지 않아 값이
 // 틀린다.
 //
 // 식 인스턴스는 arith, index의 주소 식과 값 읽기 식과 감싼 식, pair(자식 컴포넌트), flag, 그리고 @if (show)의 조건
 // 일곱이다. @if (show)는 본문에 식이 있어 조건이 show 하나를 읽는 식 인스턴스가 된다(BYTECODE.md #5.2). 본문은 켜진
 // 적이 없어 만들어지지 않았다.
-const pendingVarMasks = (inst: { exprInstances: { entries: Array<{ pendingVarMask: number }> } }) =>
-  inst.exprInstances.entries.map((entry) => entry.pendingVarMask);
+const pendingTriggerMasks = (inst: { exprInstances: { entries: Array<{ pendingTriggerMask: number }> } }) =>
+  inst.exprInstances.entries.map((entry) => entry.pendingTriggerMask);
 
-test("flush가 끝나면 어느 인스턴스에도 바뀐 변수 표시가 남지 않는다", () => {
+test("flush가 끝나면 어느 인스턴스에도 바뀐 trigger 표시가 남지 않는다", () => {
   const { inst } = instantiate();
   inst.store.batch(() => {
     inst.store.set(A, 2);
@@ -245,14 +245,14 @@ test("flush가 끝나면 어느 인스턴스에도 바뀐 변수 표시가 남�
     inst.store.set(SHARED, 4);
     inst.store.set(BIG, 1);
   });
-  assert.deepEqual(pendingVarMasks(inst), [0, 0, 0, 0, 0, 0, 0]);
+  assert.deepEqual(pendingTriggerMasks(inst), [0, 0, 0, 0, 0, 0, 0]);
 });
 
 test("식이 throw한 flush 뒤에도 표시가 남지 않고 다음 flush에서 맞게 센다", () => {
   const { inst, set, textOf } = instantiate();
   // rows는 요소 둘이라 rows[5]가 RangeError를 throw한다.
   assert.throws(() => set(CURSOR, 5), RangeError);
-  assert.deepEqual(pendingVarMasks(inst), [0, 0, 0, 0, 0, 0, 0]);
+  assert.deepEqual(pendingTriggerMasks(inst), [0, 0, 0, 0, 0, 0, 0]);
   set(CURSOR, 1);
   assert.equal(textOf("index"), "120", "rows[1].score(20) + x(100)");
 });

@@ -152,7 +152,7 @@ test("바깥 조건이 false면 안쪽 조건이 true로 남아 있어도 안쪽
   assert.equal(store.get(body.resultLeaf), 10);
 });
 
-test("평가하지 않은 식 인스턴스는 pendingVarMask를 남기고, 조건이 다시 맞은 뒤 recountPending이 평가한다", () => {
+test("평가하지 않은 식 인스턴스는 pendingTriggerMask를 남기고, 조건이 다시 맞은 뒤 recountPending이 평가한다", () => {
   // 조건이 다시 맞으면 본문이 다시 붙고 region이 recountPending을 호출한다. 이 테스트는 그 호출을 직접 한다.
   const COND_LEAF = 0;
   const VALUE_LEAF = 1;
@@ -160,13 +160,13 @@ test("평가하지 않은 식 인스턴스는 pendingVarMask를 남기고, 조�
   const cond = make(COND_EXPR, COND_LEAF);
   const body = make(TIMES_TEN_EXPR, VALUE_LEAF);
   exprs.graph.addEdge(cond.exprInstanceIndex, body.exprInstanceIndex, EDGE_CHOOSE, LABEL_THEN);
-  assert.equal(exprs.pool.entries[body.exprInstanceIndex].pendingVarMask, 0);
+  assert.equal(exprs.pool.entries[body.exprInstanceIndex].pendingTriggerMask, 0);
 
   store.batch(() => {
     store.set(COND_LEAF, false);
     store.set(VALUE_LEAF, 2);
   });
-  assert.notEqual(exprs.pool.entries[body.exprInstanceIndex].pendingVarMask, 0, "평가하지 않아 마스크가 남는다");
+  assert.notEqual(exprs.pool.entries[body.exprInstanceIndex].pendingTriggerMask, 0, "평가하지 않아 마스크가 남는다");
 
   store.batch(() => {
     store.set(COND_LEAF, true);
@@ -177,7 +177,7 @@ test("평가하지 않은 식 인스턴스는 pendingVarMask를 남기고, 조�
   exprs.recountPending(body.exprInstanceIndex);
 
   assert.equal(store.get(body.resultLeaf), 30);
-  assert.equal(exprs.pool.entries[body.exprInstanceIndex].pendingVarMask, 0, "평가하고 마스크를 지운다");
+  assert.equal(exprs.pool.entries[body.exprInstanceIndex].pendingTriggerMask, 0, "평가하고 마스크를 지운다");
 });
 
 test("recountPending은 고르기 간선의 시작점을 먼저 평가하고 그 값으로 평가 여부를 정한다", () => {
