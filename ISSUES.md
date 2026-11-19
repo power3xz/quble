@@ -152,7 +152,7 @@
   1000행에서 공유 식이 없는 orders는 heap과 mount가, orders-deep은 heap과 "환율+세율 동시 변경" 클릭이
   main(ef53364)보다 크다. 행마다 공유 식이 든 orders-shared는 mount, heap, 클릭 모두 main보다 작다.
   재현: `BENCH_N=1000 ./bench-expr-quick.sh ef53364`와 `BENCH_N=1000 ./bench-expr-quick.sh <expr-layer 머지 커밋>`을
-  이어서 재고 `bench-compare.mjs`로 견준다.
+  이어서 재고 `bench-compare.mjs`로 비교한다.
 
 - **확장이 클린 클론에서 `npm install`부터 못 한다** - `editors/vscode`의 `dependencies`에
   `"quble-ts-plugin": "0.0.1"`이 있는데 레지스트리에 없는 이름이라 404다. 실물은 `npm run
@@ -223,7 +223,7 @@
 
 - **HTML 중첩 검사가 놓치는 구조 변경** - `nesting.rs`는 SYNTAX.md 3.1.2의 규칙만 본다. `li` 안의 `li`,
   `dt`/`dd`끼리 겹침, `h1`~`h6` 안의 `h1`~`h6`처럼 파서가 형제로 바꾸는 중첩은 통과해 resume이 실패한다.
-  호출한 컴포넌트가 다시 슬롯에 넘기는 내용도 바깥 조상에는 견주지 않는다.
+  호출한 컴포넌트가 다시 슬롯에 넘기는 내용도 바깥 조상과는 비교하지 않는다.
 
 - **표현식을 세다 throw한 뒤 입력을 되돌려도 화면이 고쳐지지 않는 경우가 있다** - 삼항에서 확인했다(`&&`/`||`는
   오른쪽이 식이면 삼항으로 나가므로 같다). throw한 뒤 표현식 평가가 어떤 상태로 남아야 하는지 정해져 있지 않다.

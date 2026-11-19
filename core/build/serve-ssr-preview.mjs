@@ -5,9 +5,9 @@
 //
 // 사용: node serve-ssr-preview.mjs <dist/preview> <stem> <port> <quble-ssr 바이너리>
 //   /          SSR HTML + leaf store 펴진 데이터(HTML에 JSON으로 실음) + resume. data를 따로 받지 않는다
-//   /?data     SSR HTML + resume, data.json을 받아 plantRoot로 시작 - 펴진 데이터와 견주는 용도
+//   /?data     SSR HTML + resume, data.json을 받아 plantRoot로 시작 - 펴진 데이터와 비교하는 용도
 //   /?nojs     SSR HTML만(스크립트 없음) - 서버가 보낸 그대로 본다
-//   /?csr      SSR HTML 없이 클라이언트가 처음부터 그린다 - resume과 견주는 용도
+//   /?csr      SSR HTML 없이 클라이언트가 처음부터 그린다 - resume과 비교하는 용도
 
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { createServer } from "node:http";

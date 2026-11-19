@@ -1,4 +1,4 @@
-// createComponent가 TQubleBytecode를 React 컴포넌트로 그리는지. 같은 바이트코드를 순수 mount로도 그려 견준다.
+// createComponent가 TQubleBytecode를 React 컴포넌트로 그리는지. 같은 바이트코드를 순수 mount로도 그려 비교한다.
 
 import "../runtime/test-helpers/dom.ts";
 

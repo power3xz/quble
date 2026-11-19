@@ -330,9 +330,9 @@ leaf를 모아 둔다. 함수가 받은 leaf를 읽는 변수가 없으면 지�
 cursor와 바깥 식은 읽는 leaf가 그대로라 구독을 옮길 일이 없다. 컴파일러가 `READ_LEAF`를 값 읽기 식에만 두므로
 구독을 옮기는 식도 값 읽기 식뿐이다.
 
-**다시 셀 때 실행한 읽기 명령을 모아 견준다.** 표의 `hasIndexAccess`가 true인 식만 `runPartial`이 reads를 모은다.
+**다시 셀 때 실행한 읽기 명령을 모아 비교한다.** 표의 `hasIndexAccess`가 true인 식만 `runPartial`이 reads를 모은다.
 reads는 `[leafIndex, 명령 위치, ...]` 쌍이다. 쌍마다 `instrPosToVarNumber`로 변수 번호를 찾아 `readLeaves`의 그
-자리와 견준다(`resubscribeMovedLeaves`). 건너뛴 부분식 안의 명령은 실행되지 않아 reads에 없고, 읽는 leaf도
+자리와 비교한다(`resubscribeMovedLeaves`). 건너뛴 부분식 안의 명령은 실행되지 않아 reads에 없고, 읽는 leaf도
 그대로다. cursor가 0에서 1로 바뀌면
 
 1. 주소 식이 cursor 변수가 바뀐 것으로 처음부터 세어 4를 낸다. 값 읽기 식은 입력 0의 변수(`inputPositionToVarNumber[0]`
@@ -417,8 +417,8 @@ notify(leaf 0)
 | 건너뛸 표를 인스턴스마다 식 길이의 배열로 | 조회는 객체와 같거나 느렸고, 인스턴스마다 배열이 늘어 메모리만 커졌다 |
 | 컴파일러가 명령어에 건너뛸 자리를 표시한다 - 부분식 앞에 `SKIP`(건너뛸 곳, cache 번호), 뒤에 `STORE` | 런타임 분석은 없어지지만 갱신 속도 이득이 없다. 건너뛸 것이 없을 때 처음부터 세기로 돌아가지 못해 최악의 경우 크게 느리다 |
 | 결합/분배 법칙으로 식 모양 바꾸기 - `((a + b) + c) + d`를 `(a + b) + (c + d)`로, `x*b0 + x*b1`을 `x*(b0 + b1)`로 | number가 부동소수점이라 묶는 순서를 바꾸면 값이 달라진다(`(0.1 + 0.2) + 0.3` 대 `0.1 + (0.2 + 0.3)`) |
-| `READ_LEAF`마다 그 leafIndex를 정하는 연산 위치를 표에 달아(`readLeafIndexOpsByVar`), 다시 센 뒤 그 연산의 cache에서 새 leafIndex를 꺼낸다 | 인덱스 접근을 주소 식과 값 읽기 식으로 떼어 내 `READ_LEAF`가 값 읽기 식에만 남았다. 실행한 읽기 명령을 `readLeaves`와 견주는 쪽이 표 없이 같은 일을 하고, 입력이 있는 식의 부분 재평가와도 한 경로가 된다 |
-| 다시 셀 때 모든 식이 읽은 leaf를 모아 견준다 | 읽는 leaf가 바뀌지 않는 식까지 leaf를 읽을 때마다 push해 다시 세기가 느려졌다. `READ_LEAF`가 있는 식(`hasIndexAccess`)만 모은다 |
+| `READ_LEAF`마다 그 leafIndex를 정하는 연산 위치를 표에 달아(`readLeafIndexOpsByVar`), 다시 센 뒤 그 연산의 cache에서 새 leafIndex를 꺼낸다 | 인덱스 접근을 주소 식과 값 읽기 식으로 떼어 내 `READ_LEAF`가 값 읽기 식에만 남았다. 실행한 읽기 명령을 `readLeaves`와 비교하는 쪽이 표 없이 같은 일을 하고, 입력이 있는 식의 부분 재평가와도 한 경로가 된다 |
+| 다시 셀 때 모든 식이 읽은 leaf를 모아 비교한다 | 읽는 leaf가 바뀌지 않는 식까지 leaf를 읽을 때마다 push해 다시 세기가 느려졌다. `READ_LEAF`가 있는 식(`hasIndexAccess`)만 모은다 |
 | `ELEM_AT`에 인덱스 쪽 부분식 길이를 operand로 싣는다 | 포맷이 바뀌어 BYTECODE.md, codegen, 런타임, qubb 인스펙터가 함께 바뀌는데, 런타임이 표를 만들 때 이미 식을 훑고 있어 얻을 것이 없다 |
 
 **보류** - 식 평가를 wasm으로. wasm 해석기가 JS 해석기보다 빨랐지만, 지금 병목은 식 계산이 아니라

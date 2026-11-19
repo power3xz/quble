@@ -5,7 +5,7 @@
 
 - **전체 비교** (`./bench-krausest.sh`): quble과 다른 프레임워크 6개를 krausest 공식 runner로 함께 잰다.
 - **빠른 측정** (`./bench-krausest-quick.sh`): 커밋 하나의 quble 런타임을 재고 기록으로 남긴다. 커밋끼리
-  기록을 견줘 수정 전후를 본다.
+  기록을 비교해 수정 전후를 본다.
 
 이 문서는 각 스크립트가 무엇을 재고 무엇을 못 재는지 적는다. 측정 수치는 런타임이 바뀌면 낡으므로 적지 않는다.
 
@@ -29,7 +29,7 @@
 - 항목: 전체 비교와 같은 동작 9개의 스크립트 시간(paint 제외), 1k 행 생성 후 JS 힙.
 - headless Chromium이라 창이 뜨지 않고 1분 안쪽에 끝난다. 측정은 `bench-krausest/quick.mjs`가 한다.
 - 기록은 `bench-results/<커밋>.krausest.json`에 남는다. 커밋끼리는 `node bench-compare.mjs krausest <ref> <ref>`로
-  견준다. 따로 잰 기록끼리 견주므로 잰 시각 사이의 기계 상태 차이가 섞인다 - 견줄 커밋은 이어서 잰다.
+  비교한다. 따로 잰 기록끼리 비교하므로 잰 시각 사이의 기계 상태 차이가 섞인다 - 비교할 커밋은 이어서 잰다.
 
 수정을 시도할 때는 커밋하고 빠른 측정으로 남길지 정하고, 남긴 수정이 모이면 전체 비교로 한 번 확인한다.
 
@@ -60,7 +60,7 @@ krausest가 정한 앱 그대로다(`quble/src/app.qubc`).
 
 **quble 구현은 non-keyed다.** `setArray`는 겹치는 자리의 행 DOM을 다시 쓰고, `swapAt`은 행 DOM을 둔 채 값만
 맞바꾼다. krausest 판정도 non-keyed로 나온다. 행 교체와 맞바꾸기는 non-keyed 구현이 유리하므로, 이 두 항목은
-keyed 구현(react-hooks, solid 등)과 견주지 않는다.
+keyed 구현(react-hooks, solid 등)과 비교하지 않는다.
 
 **행 선택은 실제보다 유리하게 나온다.** quble에 삼항 연산자가 없어 선택 표시를 행 데이터의 `cls` 필드로
 넣었다. krausest가 결과표에 표시하는 #800 "View state on the model"에 해당한다. 다른 구현은 `selected` 값

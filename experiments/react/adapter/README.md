@@ -28,7 +28,7 @@ const Orders = createComponent(OrdersBytecode);
 <Orders {...data} handlers={{ RATE: (payload, { update }) => update({ rate: payload.nextRate }) }} />;
 ```
 
-- props는 루트 props 데이터다. 직렬화할 수 있는 값이어야 한다(바뀌었는지를 JSON으로 견준다).
+- props는 루트 props 데이터다. 직렬화할 수 있는 값이어야 한다(바뀌었는지를 JSON으로 비교한다).
 - 같은 import를 React 없이 `mount(OrdersBytecode, container, { data, handlers })`로도 그릴 수 있다.
 - `<div>` 하나를 렌더해 그 안에 mount한다.
 

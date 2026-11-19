@@ -1,5 +1,5 @@
 // 장면 트리가 런타임에게 DOM과 같게 보이는지 비교한다. 같은 컴포넌트를 jsdom과 장면 트리에서 각각 짓고
-// 같은 조작을 한 뒤, 단계마다 두 트리의 직렬화(innerHTML 형식)를 견준다.
+// 같은 조작을 한 뒤, 단계마다 두 트리의 직렬화(innerHTML 형식)를 비교한다.
 
 import assert from "node:assert/strict";
 import { before, test } from "node:test";

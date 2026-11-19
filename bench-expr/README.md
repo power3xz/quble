@@ -25,7 +25,7 @@ orders-deep을 잰다(orders-toggle, orders-shared는 이름을 줘야 잰다). 
 - 런타임(`core/web`)만 커밋 것이다. 커밋을 임시 worktree로 꺼내 빌드해 서버(8144)에 띄운다. 작업 트리의
   커밋 안 한 런타임 변경은 재지 않는다.
 - 벤치 앱(페이지, 행 템플릿, 시나리오, `tests.json`)은 지금 작업 트리 것으로 덮는다. 어떤 커밋이든 같은 벤치
-  앱으로 재므로 서로 견줄 수 있다. `.qubb`와 데이터도 지금 컴파일러로 만든다.
+  앱으로 재므로 서로 비교할 수 있다. `.qubb`와 데이터도 지금 컴파일러로 만든다.
 - `bench-expr/quick.mjs`가 `quble.html`(orders-deep이면 `quble-deep.html`, orders-toggle이면
   `quble-toggle.html`, orders-shared면 `quble-shared.html`)을 5회 연다. 페이지마다 하네스가 잰 mount 시간과 클릭 열(orders-toggle은 다섯)의 DOM
   반영 시간(30회 중앙값)을 읽고, mount 뒤 GC를 강제해 JS 힙을 읽는다.
@@ -33,7 +33,7 @@ orders-deep을 잰다(orders-toggle, orders-shared는 이름을 줘야 잰다). 
 - 기록은 `bench-results/<커밋>.expr.json`(orders), `<커밋>.expr-deep.json`(orders-deep),
   `<커밋>.expr-toggle.json`(orders-toggle), `<커밋>.expr-shared.json`(orders-shared)에 남는다. 10000이 아닌 행 수는 `.1k`, `.5k`가 붙는다
   (`<커밋>.expr.1k.json`). orders-toggle은 행 수와 무관한 고정 데이터라 `BENCH_N`을 정해도 같은 앱을 잰다. 커밋끼리는
-  `BENCH_N=... node bench-compare.mjs <expr|expr-deep|expr-toggle|expr-shared> <ref> <ref>`로 견준다.
+  `BENCH_N=... node bench-compare.mjs <expr|expr-deep|expr-toggle|expr-shared> <ref> <ref>`로 비교한다.
 
 `TARGET=solid ./bench-expr-quick.sh`처럼 환경 변수 `TARGET`(기본 quble)으로 다른 대상을 같은 방식으로 잰다.
 이 기록은 커밋이 아니라 대상 이름으로 `bench-results/<대상>.expr.json`(`.expr-deep.json`)에 남고, 커밋 비교는
@@ -41,11 +41,11 @@ orders-deep을 잰다(orders-toggle, orders-shared는 이름을 줘야 잰다). 
 
 클릭은 하네스 그대로 누르므로 클릭마다 다음 프레임을 기다린다. 측정 시간 대부분이 여기서 든다.
 
-따로 잰 기록끼리 견주므로 잰 시각 사이의 기계 상태 차이가 섞인다. 견줄 커밋은 이어서 잰다.
+따로 잰 기록끼리 비교하므로 잰 시각 사이의 기계 상태 차이가 섞인다. 비교할 커밋은 이어서 잰다.
 
 ## 테스트와 버전
 
-테스트는 넷이다. 각 대상은 테스트마다 자기 페이지가 있고, 같은 테스트의 대상끼리만 견준다.
+테스트는 넷이다. 각 대상은 테스트마다 자기 페이지가 있고, 같은 테스트의 대상끼리만 비교한다.
 
 | 테스트 | 행 | 파일 |
 |---|---|---|

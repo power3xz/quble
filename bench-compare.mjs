@@ -1,7 +1,7 @@
 // 빠른 비교 기록(bench-results/<커밋>.<벤치>.json)을 커밋별로 나란히 놓고 첫 커밋 대비 차이를 낸다.
 //
 // 기록은 ./bench-krausest-quick.sh, ./bench-expr-quick.sh가 커밋 하나를 잴 때마다 남긴다. 따로 잰 기록끼리
-// 견주므로, 잰 시각이 멀면 그 사이 기계 상태의 차이가 섞인다 - 이어서 잰 기록끼리 본다.
+// 비교하므로, 잰 시각이 멀면 그 사이 기계 상태의 차이가 섞인다 - 이어서 잰 기록끼리 본다.
 //
 // expr 계열은 환경 변수 BENCH_N(1000, 5000, 10000, 기본 1000)으로 행 수를 골라 그 행 수의 기록을 읽는다 -
 // ./bench-expr-quick.sh를 같은 BENCH_N으로 돌린 기록이다. 10000이 아니면 기록 이름에 .1k, .5k가 붙는다.
@@ -55,7 +55,7 @@ const diff = (xs, base) => {
 };
 
 // expr 계열 기록에는 테스트 버전이 있다(bench-expr/tests.json). 버전이 다른 기록끼리는 같은 벤치 앱으로 잰 게
-// 아니라 견줄 수 없다 - 첫 기록과 버전이 다르면 퍼센트를 내지 않는다. 버전 필드가 생기기 전 기록은 버전이 없다.
+// 아니라 비교할 수 없다 - 첫 기록과 버전이 다르면 퍼센트를 내지 않는다. 버전 필드가 생기기 전 기록은 버전이 없다.
 const versioned = bench !== "krausest";
 const versionLabel = (r) => (!versioned ? "" : r.version === undefined ? "  버전 없음" : `  v${r.version}`);
 const sameVersion = (r) => !versioned || r.version === records[0].version;

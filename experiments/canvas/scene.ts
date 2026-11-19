@@ -327,7 +327,7 @@ const VOID_ELEMENTS = new Set([
   "wbr",
 ]);
 
-// DOM의 innerHTML과 같은 형식으로 자식들을 직렬화한다. 비교 테스트가 jsdom 결과와 견줄 때 쓴다.
+// DOM의 innerHTML과 같은 형식으로 자식들을 직렬화한다. 비교 테스트가 jsdom 결과와 비교할 때 사용한다.
 export const toHTML = (node: SNode): string => {
   let s = "";
   for (let c = node.firstChild; c !== null; c = c.nextSibling) {

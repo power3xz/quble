@@ -117,7 +117,7 @@ export const TARGETS = [
 ];
 
 // 테스트의 지금 버전(tests.json). 행 모양, 데이터, 시나리오, 측정 방식이 바뀌면 그 테스트의 버전을 올린다 -
-// 버전이 다른 결과끼리는 견주지 않는다.
+// 버전이 다른 결과끼리는 비교하지 않는다.
 export const testVersion = (test: string): number => (testVersions as Record<string, { version: number }>)[test].version;
 
 // 비교 표가 보여 줄 테스트. compare 페이지 URL의 test 값(?test=orders-deep), 없거나 모르는 값이면 첫 테스트.

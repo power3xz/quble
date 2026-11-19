@@ -404,7 +404,7 @@ const html = toHTML(document.body)
 
 - 구현이 하나라 서버와 클라이언트 결과가 어긋나지 않는다. 바이트코드 의미를 Rust로 한 번 더 구현하던 SSR
   renderer(ISSUES.md "renderer(SSR) 보류")는 형식이 바뀔 때 따로 깨졌다.
-- 출력이 DOM과 같다는 것은 `experiments/canvas/scene.test.ts`가 jsdom과 견줘 확인한다.
+- 출력이 DOM과 같다는 것은 `experiments/canvas/scene.test.ts`가 jsdom과 비교해 확인한다.
 - 남는 일은 hydration이다. 지금 런타임은 노드를 자기가 만들며 구독을 건다. 받은 HTML을 따라가며 구독과
   이벤트 바인딩만 거는 길이 없으면 클라이언트가 같은 화면을 다시 지어야 한다.
 - 서버가 JS를 돌려야 한다(Node 등). Rust renderer는 JS 없이 돌았다.

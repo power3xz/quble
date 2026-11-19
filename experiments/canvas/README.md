@@ -26,7 +26,7 @@ quble 런타임을 고치지 않고 DOM 대신 canvas에 그릴 수 있는지 �
 
 - 의존: `npm install --prefix experiments/canvas`
 - 테스트: `npm test --prefix experiments/canvas`. `scene.test.ts`는 같은 컴포넌트를 jsdom과 장면 트리에서 지어
-  결과를 견준다(`core/target/debug/quble`이 필요하다).
+  결과를 비교한다(`core/target/debug/quble`이 필요하다).
 - 타입 검사: `npm run typecheck --prefix experiments/canvas`
 - 데모: `experiments/canvas/demo.sh` -> http://localhost:8149/?n=10000
 

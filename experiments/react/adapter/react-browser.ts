@@ -10,7 +10,7 @@ export type { TComponentProps, TRootProps, TUpdateValues, TWithUpdate } from "./
  * 바뀐 최상위 prop만 인스턴스의 update(replace)로 갱신한다. 다시 mount하지 않으므로 DOM은 유지된다.
  * 이전 렌더에 있던 prop이 빠져도 갱신하지 않는다(루트 props는 모두 필수다).
  * 이벤트 핸들러 맵은 예약 prop `handlers`로 받는다. 마운트할 때의 맵을 쓰며, 맵 객체가 바뀌어도 반영하지 않는다.
- * props는 직렬화할 수 있는 값이어야 한다(내용이 바뀌었는지를 JSON으로 견준다). 컴포넌트는 모듈 최상위에서 한 번만
+ * props는 직렬화할 수 있는 값이어야 한다(내용이 바뀌었는지를 JSON으로 비교한다). 컴포넌트는 모듈 최상위에서 한 번만
  * 만든다 - 렌더마다 만들면 컴포넌트 타입이 바뀌어 매번 다시 mount한다.
  * props와 handlers 키의 타입은 바이트코드의 THandlers(플러그인이 쓴 x.qubc.d.ts)에서 추론한다. 핸들러 컨텍스트에는
  * 루트 props를 갱신하는 update가 더해진다.

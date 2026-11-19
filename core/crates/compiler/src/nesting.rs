@@ -2,7 +2,7 @@
 //!
 //! SSR이 낸 HTML을 브라우저가 파싱하면 `<p><div>`는 `<p></p><div>`로, `<table><tr>`은
 //! `<table><tbody><tr>`로 바뀐다. CSR은 `createElement`로 만들어 바뀌지 않으므로 두 트리가 달라져
-//! resume이 실패한다. 호출된 컴포넌트의 최상위 element와 슬롯 내용도 호출 자리의 조상에 견준다.
+//! resume이 실패한다. 호출된 컴포넌트의 최상위 element와 슬롯 내용도 호출 자리의 조상과 비교한다.
 
 use crate::ast::{Component, Node};
 use crate::codegen::{CodegenError, CodegenErrorKind};
@@ -126,7 +126,7 @@ fn walk<'a>(
     Ok(())
 }
 
-/// 컴포넌트 최상위에 놓이는 것들. 호출한 컴포넌트는 따라 들어가고, `@slot`은 호출 자리에서 견주므로 뺀다.
+/// 컴포넌트 최상위에 놓이는 것들. 호출한 컴포넌트는 따라 들어가고, `@slot`은 호출 자리에서 비교하므로 뺀다.
 /// seen은 따라 들어가는 중인 컴포넌트 이름으로, 서로 부르는 순환을 끊는다.
 fn root_children<'a>(
     nodes: &'a [Node],
@@ -249,7 +249,7 @@ fn nearest<'a>(ancestors: &[Anc<'a>], tag: &str, stops: &[&str]) -> Option<&'a s
 }
 
 /// child가 ancestors 아래에서 파서에게 구조를 바꾸게 하면 (탓할 조상 태그, 직계 자식으로만 막히는지, 이유).
-/// 조상이 없으면(컴포넌트 최상위) 알 수 있는 것이 없어 None이다 - 호출 자리에서 견준다.
+/// 조상이 없으면(컴포넌트 최상위) 알 수 있는 것이 없어 None이다 - 호출 자리에서 비교한다.
 fn conflict<'a>(
     ancestors: &[Anc<'a>],
     child: &Child,

@@ -85,7 +85,7 @@ export type TExprSkipTable = {
   // 처음 나올 때 buildSkipPastOpsOfTriggers가 담는다.
   triggerMaskToSkipPastOps: Map<number, TSkipPastOps>;
   // 식에 READ_LEAF나 ELEM_AT이 있는가. 둘은 읽는 leaf가 실행 중에 정해지는 명령이라, 이 식만 다시 셀 때
-  // 읽은 leaf가 바뀌었는지 견주어 구독을 옮긴다. 다른 명령이 읽는 leaf는 scope로 정해져 바뀌지 않는다.
+  // 읽은 leaf가 바뀌었는지 비교해 구독을 옮긴다. 다른 명령이 읽는 leaf는 scope로 정해져 바뀌지 않는다.
   hasIndexAccess: boolean;
   // 바뀐 trigger에 따라 건너뛸 부분식이 생길 수 있는가. 어느 trigger가 바뀌어도 건너뛸 것이 없는 식(a - b, big > 50)은
   // false고, 인스턴스가 cache를 두지 않고 처음부터 센다.
