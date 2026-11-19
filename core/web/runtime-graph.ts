@@ -31,6 +31,8 @@ export class RuntimeGraph {
   private stale: boolean[] = [];
   // 노드 번호로 인덱싱한다. 설정하지 않은 노드는 undefined다.
   private activeEdges: number[] = [];
+  // 노드 번호로 인덱싱한다. 한 번도 설정하지 않은 노드는 undefined다.
+  private values: unknown[] = [];
 
   addEdge = (startNode: number, endNode: number, kind: TEdgeKind, label: number): void => {
     addToList(this.outgoing[kind], startNode, endNode, label);
@@ -57,6 +59,14 @@ export class RuntimeGraph {
 
   clearStale = (node: number): void => {
     this.stale[node] = false;
+  };
+
+  // 노드의 값. 노드(식 인스턴스)가 마지막으로 센 값이다. 노드 번호를 반납하기 전에 setValue(node, undefined)로 지워,
+  // 번호를 재사용한 노드가 옛 값을 물려받지 않고 반납한 값을 붙들지도 않게 한다.
+  valueOf = (node: number): unknown => this.values[node];
+
+  setValue = (node: number, value: unknown): void => {
+    this.values[node] = value;
   };
 
   // node로 들어오는 값 입력 간선 중 활성인 것을 label(입력 자리)의 비트로 정한다. 표시는 활성 간선으로만 올라간다.
@@ -105,6 +115,7 @@ export class RuntimeGraph {
     }
     this.stale.length = 0;
     this.activeEdges.length = 0;
+    this.values.length = 0;
   };
 }
 

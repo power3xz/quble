@@ -25,8 +25,6 @@ export type TExprInstance = {
   // 잎이 아닌 피연산자와 고르지 않은 갈래의 자리는 -1이다. evaluate가 처음 셀 때 채우고, 다시 센 뒤 읽는 leaf가
   // 바뀌었으면 고친다.
   readLeaves: number[];
-  // 직전에 돌려준 값.
-  lastValue: unknown;
   // 마지막으로 센 뒤 바뀐 trigger의 비트. readLeaves[n]이 바뀌면 flush의 push가 n번 비트를 켜고, 0이 아니면 다시 셀
   // 인스턴스다. 입력 식의 값이 바뀐 것은 여기 켜지 않고 셀 때 견주어 더한다(runPartial). 셀 때 이 비트로 건너뛰기 표를
   // 고르고 0으로 지운다. pull이 평가하지 않은 쉬는 인스턴스는 마스크가 다시 붙을 때까지 남는다(recountPending).
@@ -126,7 +124,6 @@ export class ExprInstancePool {
       pairs,
       cache: table !== null && (table.mightSkip || table.hasIndexAccess) ? new Array(table.opCount) : null,
       readLeaves: [],
-      lastValue: undefined,
       pendingTriggerMask: 0,
       resultLeaf: undefined,
       scopeUid,
@@ -227,7 +224,7 @@ export class ExprInstancePool {
   // 평가한다.
   //
   // 시작점이 평가 대상인지까지 보는 이유는 겹친 @if다. `[c1] --(then)--> [c2] --(then)--> [x]`에서 c1이 false면 c2는
-  // 평가하지 않아 lastValue가 낡았다. 그 낡은 값이 then과 맞아도 x를 평가하면 안 된다.
+  // 평가하지 않아 노드 값이 낡았다. 그 낡은 값이 then과 맞아도 x를 평가하면 안 된다.
   //
   // @if 가지나 개수 @for의 행 가지는 식 인스턴스를 가질 때 heldByBranchCount 하나와 간선 하나를 더한다. 두 종류의
   // 간선 수를 합해 heldByBranchCount보다 작으면 조건 없이 가진 가지가 있다는 뜻이라 간선을 보지 않고 평가 대상이다.
@@ -257,7 +254,7 @@ export class ExprInstancePool {
     }
     for (let i = 0; i < incoming.length; i += 2) {
       const startNode = incoming[i];
-      if (this.request(startNode) && (incoming[i + 1] === LABEL_THEN) === !!this.pool.entries[startNode].lastValue) {
+      if (this.request(startNode) && (incoming[i + 1] === LABEL_THEN) === !!this.graph.valueOf(startNode)) {
         return true;
       }
     }
@@ -271,7 +268,7 @@ export class ExprInstancePool {
     }
     for (let i = 0; i < incoming.length; i += 2) {
       const startNode = incoming[i];
-      if (this.request(startNode) && incoming[i + 1] < Number(this.pool.entries[startNode].lastValue)) {
+      if (this.request(startNode) && incoming[i + 1] < Number(this.graph.valueOf(startNode))) {
         return true;
       }
     }
@@ -280,10 +277,9 @@ export class ExprInstancePool {
 
   // 다시 평가해 값이 바뀌었으면 결과 leaf에 write하고 changedResultLeaves에 더한다.
   private recount = (exprInstanceIndex: number): void => {
-    const instance = this.pool.entries[exprInstanceIndex];
-    const previous = instance.lastValue;
+    const previous = this.graph.valueOf(exprInstanceIndex);
     const value = this.run(exprInstanceIndex);
-    const { resultLeaf } = instance;
+    const { resultLeaf } = this.pool.entries[exprInstanceIndex];
     // NaN이 그대로면 바뀌지 않은 것이다. !==로 견주면 NaN끼리도 달라 셀 때마다 쓰고 통지한다.
     if (resultLeaf !== undefined && !Object.is(value, previous)) {
       this.store.write(resultLeaf, value);
@@ -332,8 +328,8 @@ export class ExprInstancePool {
   private chosenPositionOf = (exprInstanceIndex: number): number =>
     this.graph.isEdgeActive(exprInstanceIndex, THEN_POSITION) ? THEN_POSITION : ELSE_POSITION;
 
-  // 식을 다시 세어 값을 돌려주고 lastValue에 기록한다. store에 쓰지 않는다. 결과 leaf에는 늘 lastValue가 들어
-  // 있으므로(처음 값은 evaluate가 센 값이다) 결과 leaf를 읽지 않고 lastValue로 바뀌었는지 가린다. 세기 전에
+  // 식을 다시 세어 값을 돌려주고 그래프의 노드 값에 기록한다. store에 쓰지 않는다. 결과 leaf에는 늘 노드 값이 들어
+  // 있으므로(처음 값은 evaluate가 센 값이다) 결과 leaf를 읽지 않고 노드 값으로 바뀌었는지 가린다. 세기 전에
   // pendingTriggerMask를 0으로 지운다 - 식이 throw해도 마스크가 다음 flush로 남지 않는다.
   //
   // cache가 있는 계산 식은 runPartial이, 나머지는 runFromScratch가 센다.
@@ -363,20 +359,13 @@ export class ExprInstancePool {
       if (exprInputs.inputs.length > 0) {
         const changedInputPositions = this.linkCalcInputs(exprInstanceIndex, exprInputs.inputs);
         if (changedTriggerMask === 0 && changedInputPositions === 0) {
-          return instance.lastValue;
+          return this.graph.valueOf(exprInstanceIndex);
         }
       }
       const expr = this.evaluator.exprBytes[globalExprIndex];
-      instance.lastValue = this.evaluator.runExpr(
-        expr,
-        instance.pairs,
-        null,
-        null,
-        SKIP_NOTHING,
-        null,
-        instance.inputValues,
-      );
-      return instance.lastValue;
+      const value = this.evaluator.runExpr(expr, instance.pairs, null, null, SKIP_NOTHING, null, instance.inputValues);
+      this.graph.setValue(exprInstanceIndex, value);
+      return value;
     }
     if (exprInputs.kind === "ternary") {
       const previousChosenPosition = this.chosenPositionOf(exprInstanceIndex);
@@ -393,7 +382,7 @@ export class ExprInstancePool {
     return value;
   };
 
-  // 식을 처음부터 세어 값을 돌려주고, 읽은 leaf(readLeaves)와 값(lastValue)을 인스턴스에 기록한다. 몇 번을 불러도
+  // 식을 처음부터 세어 값을 돌려주고, 읽은 leaf(readLeaves)를 인스턴스에, 값을 그래프의 노드 값에 기록한다. 몇 번을 불러도
   // 같은 결과다. 구독을 건 채로 부르지 않는다 - 구독 대상(readLeaves)이 바뀌는데 구독은 그대로다. 구독을 건 뒤 다시
   // 셀 때는 run이 부르고 구독을 옮긴다.
   //
@@ -405,8 +394,9 @@ export class ExprInstancePool {
     const { globalExprIndex, pairs, cache } = instance;
     const exprInputs = this.exprInputs[globalExprIndex];
     if (exprInputs.kind === "ternary") {
-      instance.lastValue = this.evaluateTernary(exprInstanceIndex, exprInputs);
-      return instance.lastValue;
+      const chosen = this.evaluateTernary(exprInstanceIndex, exprInputs);
+      this.graph.setValue(exprInstanceIndex, chosen);
+      return chosen;
     }
     if (exprInputs.inputs.length > 0) {
       this.linkCalcInputs(exprInstanceIndex, exprInputs.inputs);
@@ -423,7 +413,7 @@ export class ExprInstancePool {
       value = evaluated.value;
       instance.readLeaves = evaluated.triggerNumberToLeafIndex;
     }
-    instance.lastValue = value;
+    this.graph.setValue(exprInstanceIndex, value);
     return value;
   };
 
@@ -453,7 +443,7 @@ export class ExprInstancePool {
     let changedInputPositions = 0;
     for (let i = 0; i < inputs.length; i++) {
       const input = this.requestOrLinkInput(exprInstanceIndex, inputs[i], i);
-      const value = this.pool.entries[input].lastValue;
+      const value = this.graph.valueOf(input);
       if (!Object.is(value, values[i])) {
         values[i] = value;
         changedInputPositions |= 1 << i;
@@ -536,7 +526,7 @@ export class ExprInstancePool {
       return this.evaluator.constpool[operand.ref];
     }
     if (operand.tag === FV_EXPR) {
-      return this.pool.entries[operandInstance as number].lastValue;
+      return this.graph.valueOf(operandInstance as number);
     }
     const { pairs } = instance;
     instance.readLeaves[position] = this.evaluator.slotLeafIndex(pairs, operand.ref, operand.offset);
@@ -602,8 +592,9 @@ export class ExprInstancePool {
     return this.evaluator.slotValue(pairs, operand.ref, operand.offset, 0, null);
   };
 
-  // 식 인스턴스의 직전 값. 공유 중인 인스턴스를 찾은 VM이 읽는다 - 입력으로만 쓰이던 인스턴스는 결과 leaf가 없다.
-  valueOf = (exprInstanceIndex: number): unknown => this.pool.entries[exprInstanceIndex].lastValue;
+  // 식 인스턴스의 직전 값(그래프의 노드 값). 공유 중인 인스턴스를 찾은 VM이 읽는다 - 입력으로만 쓰이던 인스턴스는 결과
+  // leaf가 없다.
+  valueOf = (exprInstanceIndex: number): unknown => this.graph.valueOf(exprInstanceIndex);
 
   // 식이 돌려준 값을 쓸 결과 leaf를 연결한다.
   bindResultLeaf = (exprInstanceIndex: number, resultLeafIndex: number): void => {
@@ -667,9 +658,10 @@ export class ExprInstancePool {
       this.store.free(instance.resultLeaf, 1);
     }
     // 쉬는 동안 낡음 표시가 남은 채 반납될 수 있고, 삼항은 활성 간선을 좁혀 두었다. 번호를 재사용한 새 인스턴스가
-    // 물려받지 않게 둘 다 되돌린다.
+    // 물려받지 않게 둘 다 되돌린다. 노드 값도 지워 반납한 값을 붙들지 않는다.
     this.graph.clearStale(exprInstanceIndex);
     this.graph.resetActiveEdges(exprInstanceIndex);
+    this.graph.setValue(exprInstanceIndex, undefined);
     this.pool.release(exprInstanceIndex);
     // releaseByExpr가 이 목록에서 간선을 하나씩 빼므로, 지울 때마다 목록을 다시 읽어 끝 간선부터 놓는다.
     let incoming = this.graph.incomingOf(exprInstanceIndex, EDGE_INPUT);
@@ -785,7 +777,7 @@ export class ExprInstancePool {
     }
     // 바뀐 leaf도 값이 바뀐 입력도 없으면 지난 값 그대로다.
     if (changedTriggerMask === 0) {
-      return instance.lastValue;
+      return this.graph.valueOf(exprInstanceIndex);
     }
     // trigger 하나만 바뀌면 식 정의가 공유하는 표를 쓴다. 둘 이상이면 그 trigger들을 모두 품지 않은 부분식의
     // 표를 만든다(부모가 같은 칸을 두 prop으로 넘긴 경우도 여기다).
@@ -794,22 +786,15 @@ export class ExprInstancePool {
         ? table.triggerNumberToSkipPastOps[31 - Math.clz32(changedTriggerMask)]
         : buildSkipPastOpsOfTriggers(table, expr, changedTriggerMask);
     if (!table.hasIndexAccess) {
-      instance.lastValue = this.evaluator.reevalExpr(
-        expr,
-        pairs,
-        table,
-        cache,
-        skipPastOps,
-        null,
-        instance.inputValues,
-      );
-      return instance.lastValue;
+      const value = this.evaluator.reevalExpr(expr, pairs, table, cache, skipPastOps, null, instance.inputValues);
+      this.graph.setValue(exprInstanceIndex, value);
+      return value;
     }
     // 입력을 요청하다 다른 인스턴스의 runPartial이 이 배열을 사용했을 수 있어, 입력을 요청한 뒤에 비운다.
     const reads = this.partialReads;
     reads.length = 0;
     const value = this.evaluator.reevalExpr(expr, pairs, table, cache, skipPastOps, reads, instance.inputValues);
-    instance.lastValue = value;
+    this.graph.setValue(exprInstanceIndex, value);
     this.resubscribeMovedLeaves(exprInstanceIndex, table, reads);
     return value;
   };

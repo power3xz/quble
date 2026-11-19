@@ -182,7 +182,7 @@ test("평가하지 않은 식 인스턴스는 pendingTriggerMask를 남기고, �
 
 test("recountPending은 고르기 간선의 시작점을 먼저 평가하고 그 값으로 평가 여부를 정한다", () => {
   // `[outerCond] --(then)--> [innerCond] --(then)--> [body]`에서 outerCond가 false인 동안 innerCond의 입력이 false로,
-  // body의 입력이 2로 바뀐다. innerCond와 body는 평가되지 않아 마스크가 남고, innerCond의 lastValue는 true인 채다.
+  // body의 입력이 2로 바뀐다. innerCond와 body는 평가되지 않아 마스크가 남고, innerCond의 노드 값은 true인 채다.
   // outerCond가 true가 된 뒤 body를 recountPending하면 innerCond를 먼저 평가해 false를 얻으므로 body를 평가하지
   // 않는다. innerCond를 먼저 평가하지 않으면 낡은 true로 body를 평가한다.
   const OUTER_COND_LEAF = 0;

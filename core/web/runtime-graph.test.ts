@@ -213,6 +213,26 @@ test("고르기 간선과 묶음 간선으로는 낡음 표시를 올리지 않�
   assert.equal(graph.isStale(2), false);
 });
 
+test("노드 값은 설정한 노드에만 들어가고, 설정하지 않은 노드는 undefined다", () => {
+  const graph = new RuntimeGraph();
+
+  graph.setValue(1, "a");
+
+  assert.equal(graph.valueOf(1), "a");
+  assert.equal(graph.valueOf(0), undefined);
+  assert.equal(graph.valueOf(2), undefined);
+});
+
+test("clear하면 노드 값도 없어진다", () => {
+  const graph = new RuntimeGraph();
+  graph.setValue(1, "a");
+  assert.equal(graph.valueOf(1), "a");
+
+  graph.clear();
+
+  assert.equal(graph.valueOf(1), undefined);
+});
+
 test("clear하면 모든 종류의 간선이 없어진다", () => {
   const graph = new RuntimeGraph();
   graph.addEdge(0, 1, EDGE_CHOOSE, LABEL_THEN);

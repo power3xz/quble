@@ -228,6 +228,17 @@ test("낡음 표시가 남은 채 반납한 번호를 새 인스턴스가 재사
   assert.equal(pool.graph.isStale(reused), false);
 });
 
+test("반납한 번호를 새 인스턴스가 재사용해도 옛 값을 물려받지 않는다", () => {
+  const { pool, exprInstanceIndex, pairs } = build(sum());
+  assert.equal(pool.graph.valueOf(exprInstanceIndex), 3, "센 값이 노드 값이다");
+  pool.releaseByBranch(exprInstanceIndex);
+
+  const reused = pool.create(0, pairs, SCOPE_UID);
+
+  assert.equal(reused, exprInstanceIndex, "풀 번호가 재사용된다");
+  assert.equal(pool.graph.valueOf(reused), undefined);
+});
+
 test("활성 간선을 좁힌 채 반납한 번호를 새 인스턴스가 재사용하면 들어오는 간선이 모두 활성이다", () => {
   // 삼항(입력 자리 cond 0, 참 갈래 1, 거짓 갈래 2)이 거짓 갈래를 골라 참 갈래의 간선을 꺼 둔 채 반납된 모양이다.
   const COND_POSITION = 0;
