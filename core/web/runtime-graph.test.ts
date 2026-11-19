@@ -153,6 +153,66 @@ test("clear하면 활성 간선 설정도 없어진다", () => {
   assert.equal(graph.isEdgeActive(1, ELSE_POSITION), true);
 });
 
+// 낡음 표시 전파 - 노드의 값이 바뀌면 그 값을 활성 값 입력 간선으로 읽는 노드를 따라가며 낡음 표시를 켠다.
+test("낡음 표시는 값 입력 간선을 깊이 우선으로 따라가며 켜고, 새로 켠 노드를 그 순서로 reached에 담는다", () => {
+  //   0 -> 1 -> 3
+  //   0 -> 2 -> 3
+  const graph = new RuntimeGraph();
+  graph.addEdge(0, 1, EDGE_INPUT, 0);
+  graph.addEdge(0, 2, EDGE_INPUT, 0);
+  graph.addEdge(1, 3, EDGE_INPUT, 0);
+  graph.addEdge(2, 3, EDGE_INPUT, 1);
+  const reached: number[] = [];
+
+  graph.markStaleDownstream(0, reached);
+
+  assert.deepEqual(reached, [1, 3, 2], "3은 1을 거쳐 먼저 켜지고, 2를 거쳐 다시 닿을 때는 이미 낡아 담지 않는다");
+  assert.equal(graph.isStale(1), true);
+  assert.equal(graph.isStale(2), true);
+  assert.equal(graph.isStale(3), true);
+  assert.equal(graph.isStale(0), false, "시작 노드는 켜지 않는다");
+});
+
+test("이미 낡은 노드에서 멈춰 그 아래로 내려가지 않는다", () => {
+  //   0 -> 1 -> 2, 1은 이미 낡음
+  const graph = new RuntimeGraph();
+  graph.addEdge(0, 1, EDGE_INPUT, 0);
+  graph.addEdge(1, 2, EDGE_INPUT, 0);
+  graph.markStale(1);
+  const reached: number[] = [];
+
+  graph.markStaleDownstream(0, reached);
+
+  assert.deepEqual(reached, []);
+  assert.equal(graph.isStale(2), false, "1이 이미 낡았으면 그 아래는 이미 표시되어 있다고 본다");
+});
+
+test("활성이 아닌 값 입력 간선으로는 낡음 표시를 올리지 않는다", () => {
+  // 삼항 1이 거짓 갈래를 골라 참 갈래 자리로 들어오는 0 -> 1은 활성이 아니다.
+  const graph = new RuntimeGraph();
+  graph.addEdge(0, 1, EDGE_INPUT, THEN_POSITION);
+  graph.setActiveEdges(1, COND_BIT | ELSE_BIT);
+  const reached: number[] = [];
+
+  graph.markStaleDownstream(0, reached);
+
+  assert.deepEqual(reached, []);
+  assert.equal(graph.isStale(1), false);
+});
+
+test("고르기 간선과 묶음 간선으로는 낡음 표시를 올리지 않는다", () => {
+  const graph = new RuntimeGraph();
+  graph.addEdge(0, 1, EDGE_CHOOSE, LABEL_THEN);
+  graph.addEdge(0, 2, EDGE_GROUP, 0);
+  const reached: number[] = [];
+
+  graph.markStaleDownstream(0, reached);
+
+  assert.deepEqual(reached, []);
+  assert.equal(graph.isStale(1), false);
+  assert.equal(graph.isStale(2), false);
+});
+
 test("clear하면 모든 종류의 간선이 없어진다", () => {
   const graph = new RuntimeGraph();
   graph.addEdge(0, 1, EDGE_CHOOSE, LABEL_THEN);

@@ -80,6 +80,8 @@ export class ExprInstancePool {
   readonly deriveSubscribers: TDeriveSlot[] = [];
   // flush의 push가 모은 다시 셀 식 인스턴스 번호. flush마다 배열을 만들지 않고 비우며 재사용한다.
   private recountExprInstanceIndices: number[] = [];
+  // markChanged가 그래프에 낡음 표시를 올리며 새로 표시된 식 인스턴스를 받는 배열. 받을 때마다 비우며 재사용한다.
+  private staleReached: number[] = [];
   // runPartial이 다시 세며 실행한 읽기 명령을 모으는 배열. 셀 때마다 배열을 만들지 않고 비우며 재사용한다.
   private partialReads: number[] = [];
   // 식 인스턴스 사이의 간선. 노드 번호는 식 인스턴스 번호다. pull이 들어오는 고르기 간선과 묶음 간선으로 평가할지 정한다.
@@ -309,39 +311,19 @@ export class ExprInstancePool {
     if (wasZero && instance.pendingTriggerMask !== 0) {
       this.graph.markStale(exprInstanceIndex);
       this.recountExprInstanceIndices.push(exprInstanceIndex);
-      // 읽는 식이 없는 인스턴스가 대부분이다. 호출 전에 걸러 두면 V8이 flush에 markOutputInstances를 inline하지 않아,
-      // flush의 inline 한도가 recount에 남는다.
-      const outgoing = this.graph.outgoingOf(exprInstanceIndex, EDGE_INPUT);
-      if (outgoing !== undefined) {
-        this.markOutputInstances(outgoing);
-      }
-    }
-  };
-
-  // 식 인스턴스의 값을 활성 간선으로 읽는 식 인스턴스에 낡음 표시를 켜고, 그 인스턴스의 값 입력 outgoing으로 이어
-  // 올린다. outgoing은 표시를 올릴 인스턴스의 값 입력 간선 [끝점, 입력 자리, ...]이다. 입력의 새 값은 아직 몰라
-  // trigger 비트는 켜지 않는다 - pull이 입력을 요청해 값을 견준 뒤 바뀐 입력만 켠다(linkCalcInputs). 이미 다시 셀 인스턴스면
-  // 그 위도 이미 표시되어 있어 더 올리지 않는다. 가지가 든 인스턴스는 flush의 pull이 세도록
-  // recountExprInstanceIndices에 넣는다.
-  //   ok ? price * 2 : row.x 에서 price가 바뀌면 price * 2에서 ok가 true인 행의 삼항으로 올라간다. ok가 false인 행은
-  //   price * 2를 고르지 않아 올라가지 않는다.
-  private markOutputInstances = (outgoing: readonly number[]): void => {
-    for (let i = 0; i < outgoing.length; i += 2) {
-      const output = outgoing[i];
-      // 계산 식은 들어오는 간선이 모두 활성이고, 삼항은 cond와 지금 고른 갈래의 간선만 활성이다.
-      if (!this.graph.isEdgeActive(output, outgoing[i + 1])) {
-        continue;
-      }
-      if (this.graph.isStale(output)) {
-        continue;
-      }
-      this.graph.markStale(output);
-      if (this.pool.entries[output].heldByBranchCount > 0) {
-        this.recountExprInstanceIndices.push(output);
-      }
-      const outputOutgoing = this.graph.outgoingOf(output, EDGE_INPUT);
-      if (outputOutgoing !== undefined) {
-        this.markOutputInstances(outputOutgoing);
+      // 그 값을 읽는 식 인스턴스에 낡음 표시를 올린다. 입력의 새 값은 아직 몰라 trigger 비트는 켜지 않는다 - pull이
+      // 입력을 요청해 값을 견준 뒤 바뀐 입력만 켠다(linkCalcInputs). 새로 표시된 인스턴스 중 가지가 든 것은 flush의
+      // pull이 세도록 recountExprInstanceIndices에 넣는다. 읽는 식이 없는 인스턴스가 대부분이라 outgoing이 있을 때만
+      // 그래프로 넘긴다.
+      if (this.graph.outgoingOf(exprInstanceIndex, EDGE_INPUT) !== undefined) {
+        const reached = this.staleReached;
+        this.graph.markStaleDownstream(exprInstanceIndex, reached);
+        for (const output of reached) {
+          if (this.pool.entries[output].heldByBranchCount > 0) {
+            this.recountExprInstanceIndices.push(output);
+          }
+        }
+        reached.length = 0;
       }
     }
   };

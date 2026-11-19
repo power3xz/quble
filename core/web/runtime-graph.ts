@@ -71,6 +71,27 @@ export class RuntimeGraph {
   isEdgeActive = (node: number, label: number): boolean =>
     ((this.activeEdges[node] ?? ALL_EDGES_ACTIVE) & (1 << label)) !== 0;
 
+  // node의 값을 활성 값 입력 간선으로 읽는 노드에 낡음 표시를 켜고, 그 노드의 값 입력 outgoing으로 이어 올린다. 이미
+  // 낡은 노드에서는 멈춘다 - 그 아래는 이미 표시되어 있다. 새로 표시한 노드를 깊이 우선 순서로 reached 끝에 넣는다.
+  // node 자신은 표시하지 않는다.
+  //   ok ? price * 2 : row.x 에서 price * 2가 낡으면 ok가 true인 행의 삼항으로 올라간다. ok가 false인 행은 price * 2를
+  //   고르지 않아 그 간선이 활성이 아니다.
+  markStaleDownstream = (node: number, reached: number[]): void => {
+    const outgoing = this.outgoing[EDGE_INPUT][node];
+    if (outgoing === undefined) {
+      return;
+    }
+    for (let i = 0; i < outgoing.length; i += 2) {
+      const output = outgoing[i];
+      if (!this.isEdgeActive(output, outgoing[i + 1]) || this.isStale(output)) {
+        continue;
+      }
+      this.markStale(output);
+      reached.push(output);
+      this.markStaleDownstream(output, reached);
+    }
+  };
+
   // 설정을 지워 들어오는 간선을 모두 활성으로 되돌린다. 노드 번호를 반납하기 전에 호출해, 번호를 재사용한 노드가 옛
   // 설정을 물려받지 않게 한다.
   resetActiveEdges = (node: number): void => {
