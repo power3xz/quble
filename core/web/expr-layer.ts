@@ -27,10 +27,9 @@ export type TExprInstance = {
   readLeaves: number[];
   // 직전에 돌려준 값.
   lastValue: unknown;
-  // 마지막으로 센 뒤 바뀐 trigger 자리의 비트. readLeaves[n]이 바뀌면 n번 비트를, 입력 자리 i의 입력 인스턴스가 다시 셀
-  // 인스턴스가 되면 그 입력의 trigger 번호(inputPositionToTriggerNumber[i]) 비트를 켠다. flush의 push가 켜고, 0이
-  // 아니면 다시 셀 인스턴스다. 셀 때 이 비트로 건너뛰기 표를 고르고 0으로 지운다. pull이 평가하지 않은 쉬는
-  // 인스턴스는 마스크가 다시 붙을 때까지 남는다(recountPending).
+  // 마지막으로 센 뒤 바뀐 trigger의 비트. readLeaves[n]이 바뀌면 flush의 push가 n번 비트를 켜고, 0이 아니면 다시 셀
+  // 인스턴스다. 입력 식의 값이 바뀐 것은 여기 켜지 않고 셀 때 견주어 더한다(runPartial). 셀 때 이 비트로 건너뛰기 표를
+  // 고르고 0으로 지운다. pull이 평가하지 않은 쉬는 인스턴스는 마스크가 다시 붙을 때까지 남는다(recountPending).
   pendingTriggerMask: number;
   // 식의 값을 write할 leaf. bindResultLeaf 전에는 undefined고, 없으면 센 값을 쓰지 않는다.
   resultLeaf: number | undefined;
