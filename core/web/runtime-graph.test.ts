@@ -359,6 +359,19 @@ test("묶음 간선은 행 번호가 행 수보다 작을 때만 끝점을 평�
   assert.deepEqual(evaluated, [1]);
 });
 
+test("입력 자리의 값을 꺼내면 그 자리의 시작점이 낡았을 때만 세고, 간선이 없는 자리는 undefined다", () => {
+  // [a(0)] --입력 자리 0--> [t(1)]
+  const { graph, evaluated } = recordingGraphOf({ 0: "a" });
+  graph.addEdge(0, 1, EDGE_INPUT, 0);
+  graph.markStale(0);
+
+  assert.equal(graph.inputValueAt(1, 0), "a");
+  assert.deepEqual(evaluated, [0]);
+  assert.equal(graph.inputValueAt(1, 0), "a");
+  assert.deepEqual(evaluated, [0], "낡지 않아 다시 세지 않는다");
+  assert.equal(graph.inputValueAt(1, 2), undefined);
+});
+
 test("고르기 간선 없이 드는 observer가 있으면 조건과 상관없이 평가한다", () => {
   // x(1)를 root 가지와 `@if (c) { ${x} }`의 then 가지가 함께 든다. observer 2, 고르기 간선 1. c(0)는 false다.
   const { graph, evaluated } = recordingGraphOf({ 1: "x" });

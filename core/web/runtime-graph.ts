@@ -22,13 +22,21 @@ export const LABEL_ELSE = 1;
 // 한다.
 const ALL_EDGES_ACTIVE = -1;
 
-// 그래프가 낡은 노드를 다시 셀 때 호출하는 쪽. 그래프는 노드가 무엇으로 값을 내는지 모르고, 낡음 표시를 지운 뒤
-// 돌려받은 값을 노드 값에 기록한다.
-export interface TNodeEvaluator {
-  evaluateNode(node: number): unknown;
+// 노드 평가가 입력 값을 꺼내는 통로. 그래프가 구현한다. 노드 평가는 필요한 자리만 꺼내므로, 꺼내지 않은 자리의
+// 시작점은 세지 않는다(삼항이 고르지 않은 갈래).
+export interface TInputReader {
+  // node의 입력 자리 position으로 들어오는 값 입력 간선의 시작점을 요청해(평가 대상이고 낡았으면 센다) 그 값을
+  // 돌려준다. 그 자리에 간선이 없으면 undefined다.
+  inputValueAt(node: number, position: number): unknown;
 }
 
-export class RuntimeGraph {
+// 그래프가 낡은 노드를 다시 셀 때 호출하는 쪽. 그래프는 노드가 무엇으로 값을 내는지 모르고, 낡음 표시를 지운 뒤
+// 돌려받은 값을 노드 값에 기록한다. 노드 평가는 입력 값을 inputs로 꺼낸다.
+export interface TNodeEvaluator {
+  evaluateNode(node: number, inputs: TInputReader): unknown;
+}
+
+export class RuntimeGraph implements TInputReader {
   // incoming[kind][node]은 [시작점, label, 시작점, label, ...], outgoing[kind][node]은 [끝점, label, 끝점, label, ...]이다.
   // 간선이 없는 노드는 undefined다.
   //   0 -> 1 (label 7), 2 -> 1 (label 8)이면 incoming[kind][1] = [0, 7, 2, 8], outgoing[kind][0] = [1, 7]
@@ -160,7 +168,22 @@ export class RuntimeGraph {
   // 남지 않는다.
   private recount = (node: number): void => {
     this.stale[node] = false;
-    this.values[node] = this.nodeEvaluator.evaluateNode(node);
+    this.values[node] = this.nodeEvaluator.evaluateNode(node, this);
+  };
+
+  // 입력은 셋 이하가 대부분이라 값 입력 incoming을 훑어 자리를 찾는다.
+  inputValueAt = (node: number, position: number): unknown => {
+    const incoming = this.incoming[EDGE_INPUT][node];
+    if (incoming === undefined) {
+      return undefined;
+    }
+    for (let i = 0; i < incoming.length; i += 2) {
+      if (incoming[i + 1] === position) {
+        this.request(incoming[i]);
+        return this.values[incoming[i]];
+      }
+    }
+    return undefined;
   };
 
   // incoming은 고르기 간선의 [조건 노드, then/else, ...]다. then은 조건 값이 truthy, else는 falsy일 때 맞는다.

@@ -10,7 +10,7 @@ import { type ExprEvaluator, NO_INPUT_VALUES, SKIP_NOTHING } from "./expr-eval.t
 import { buildSkipPastOpsOfTriggers, type TExprSkipTable } from "./expr-skip-table.ts";
 import type { LeafStoreSubject } from "./leaf-store.ts";
 import { Pool } from "./pool-allocator.ts";
-import { EDGE_INPUT, RuntimeGraph, type TNodeEvaluator } from "./runtime-graph.ts";
+import { EDGE_INPUT, RuntimeGraph, type TInputReader, type TNodeEvaluator } from "./runtime-graph.ts";
 import type { TScope } from "./scope.ts";
 import { ancestorScopeUid, type TScopeParentPool } from "./scope-uid.ts";
 
@@ -208,9 +208,9 @@ export class ExprInstancePool implements TNodeEvaluator {
 
   // 그래프가 낡은 식 인스턴스를 다시 셀 때 호출한다(TNodeEvaluator). 다시 센 값을 돌려주고, 값이 바뀌었으면 결과
   // leaf에 write하고 changedResultLeaves에 더한다. 낡음 표시 지우기와 노드 값 기록은 그래프가 한다.
-  evaluateNode = (exprInstanceIndex: number): unknown => {
+  evaluateNode = (exprInstanceIndex: number, inputs: TInputReader): unknown => {
     const previous = this.graph.valueOf(exprInstanceIndex);
-    const value = this.run(exprInstanceIndex);
+    const value = this.run(exprInstanceIndex, inputs);
     const { resultLeaf } = this.pool.entries[exprInstanceIndex];
     // NaN이 그대로면 바뀌지 않은 것이다. !==로 비교하면 NaN끼리도 달라 셀 때마다 쓰고 통지한다.
     if (resultLeaf !== undefined && !Object.is(value, previous)) {
@@ -265,22 +265,22 @@ export class ExprInstancePool implements TNodeEvaluator {
   // 그래프가 기록한다. 세기 전에 pendingTriggerMask를 0으로 지운다 - 식이 throw해도 마스크가 다음 flush로 남지 않는다.
   //
   // cache가 있는 계산 식은 runPartial이, 나머지는 runFromScratch가 센다.
-  private run = (exprInstanceIndex: number): unknown => {
+  private run = (exprInstanceIndex: number, inputs: TInputReader): unknown => {
     if (this.pool.entries[exprInstanceIndex].cache !== null) {
-      return this.runPartial(exprInstanceIndex);
+      return this.runPartial(exprInstanceIndex, inputs);
     }
-    return this.runFromScratch(exprInstanceIndex);
+    return this.runFromScratch(exprInstanceIndex, inputs);
   };
 
-  // cache가 없는 식을 처음부터 다시 센다. 세기 전에 pendingTriggerMask를 지우고, 연결한 입력 인스턴스를 먼저
-  // 요청해 이번 flush의 값으로 만든다. 식에 따라 셋으로 나뉜다.
+  // cache가 없는 식을 처음부터 다시 센다. 세기 전에 pendingTriggerMask를 지우고, 입력 값을 먼저 꺼내 이번 flush의
+  // 값으로 만든다. 식에 따라 셋으로 나뉜다.
   //   - 건너뛸 부분식도 READ_LEAF도 없는 계산 식: 읽는 leaf가 바뀌지 않아 읽기를 모으지 않고 센다. 바뀐 leaf가 없고
   //     입력 값도 모두 그대로면 세지 않고 지난 값을 돌려준다.
   //   - 삼항: 갈래를 바꿨을 때만 구독을 옮긴다. 떠나는 갈래의 leaf 하나만 기억해 두면 된다 - 새 갈래의 leaf는 세고 나면
   //     readLeaves의 고른 자리에 있다.
   //   - 표가 없는 계산 식(trigger가 32개를 넘는 식): READ_LEAF가 있는지 몰라 evaluate로 세고 옛 readLeaves와 새 readLeaves를
   //     비교한다.
-  private runFromScratch = (exprInstanceIndex: number): unknown => {
+  private runFromScratch = (exprInstanceIndex: number, inputs: TInputReader): unknown => {
     const instance = this.pool.entries[exprInstanceIndex];
     const changedTriggerMask = instance.pendingTriggerMask;
     instance.pendingTriggerMask = 0;
@@ -288,7 +288,7 @@ export class ExprInstancePool implements TNodeEvaluator {
     const exprInputs = this.exprInputs[globalExprIndex];
     if (exprInputs.kind === "calc" && this.evaluator.skipTable(globalExprIndex) !== null) {
       if (exprInputs.inputs.length > 0) {
-        const changedInputPositions = this.linkCalcInputs(exprInstanceIndex, exprInputs.inputs);
+        const changedInputPositions = this.readInputValues(exprInstanceIndex, inputs);
         if (changedTriggerMask === 0 && changedInputPositions === 0) {
           return this.graph.valueOf(exprInstanceIndex);
         }
@@ -373,6 +373,21 @@ export class ExprInstancePool implements TNodeEvaluator {
     for (let i = 0; i < inputs.length; i++) {
       const input = this.requestOrLinkInput(exprInstanceIndex, inputs[i], i);
       const value = this.graph.valueOf(input);
+      if (!Object.is(value, values[i])) {
+        values[i] = value;
+        changedInputPositions |= 1 << i;
+      }
+    }
+    return changedInputPositions;
+  };
+
+  // 다시 셀 때 계산 식의 입력 값을 자리마다 inputs로 꺼내 인스턴스의 inputValues에 담고, 지난번과 다른 입력 자리를
+  // 비트로 돌려준다(Object.is로 비교한다 - NaN이 그대로면 같다). 입력은 처음 셀 때 모두 연결했다(linkCalcInputs).
+  private readInputValues = (exprInstanceIndex: number, inputs: TInputReader): number => {
+    const values = this.pool.entries[exprInstanceIndex].inputValues;
+    let changedInputPositions = 0;
+    for (let i = 0; i < values.length; i++) {
+      const value = inputs.inputValueAt(exprInstanceIndex, i);
       if (!Object.is(value, values[i])) {
         values[i] = value;
         changedInputPositions |= 1 << i;
@@ -684,12 +699,12 @@ export class ExprInstancePool implements TNodeEvaluator {
   };
 
   // cache가 있는 계산 식을 다시 센다. 바뀐 trigger(leaf와 입력) 전체로 건너뛰기 표를 골라 한꺼번에 센다. trigger마다
-  // 따로 세면 먼저 센 쪽이 다른 부분식의 cache에 든 옛 값을 섞어 쓴다. 입력이 있으면 세기 전에 연결한 입력 인스턴스를
-  // 요청해 inputValues를 이번 flush의 값으로 만들고, 값이 바뀐 입력의 trigger 비트를 pendingTriggerMask에서 가져온 비트에
+  // 따로 세면 먼저 센 쪽이 다른 부분식의 cache에 든 옛 값을 섞어 쓴다. 입력이 있으면 세기 전에 입력 값을 inputs로
+  // 꺼내(readInputValues) inputValues를 이번 flush의 값으로 만들고, 값이 바뀐 입력의 trigger 비트를 pendingTriggerMask에서 가져온 비트에
   // 더한다. 바뀐 trigger가 없으면 세지 않는다. READ_LEAF가 있는 식(hasIndexAccess)만 다시 세며
   // 실행한 읽기 명령을 모아, 지난번과 다른 leaf를 읽었으면 구독을 옮긴다(resubscribeMovedLeaves). 다른 식은 읽는
   // leaf가 바뀌지 않아 모으지 않는다 - 모으면 slotValue가 읽을 때마다 push해 다시 세기가 느려진다.
-  private runPartial = (exprInstanceIndex: number): unknown => {
+  private runPartial = (exprInstanceIndex: number, inputs: TInputReader): unknown => {
     const instance = this.pool.entries[exprInstanceIndex];
     const { globalExprIndex, pairs } = instance;
     const expr = this.evaluator.exprBytes[globalExprIndex];
@@ -698,8 +713,7 @@ export class ExprInstancePool implements TNodeEvaluator {
     let changedTriggerMask = instance.pendingTriggerMask;
     instance.pendingTriggerMask = 0;
     if (instance.inputValues !== NO_INPUT_VALUES) {
-      const { inputs } = this.exprInputs[globalExprIndex] as Extract<TExprInputs, { kind: "calc" }>;
-      let changedInputPositions = this.linkCalcInputs(exprInstanceIndex, inputs);
+      let changedInputPositions = this.readInputValues(exprInstanceIndex, inputs);
       // 값이 바뀐 입력의 trigger 비트를 켠다.
       while (changedInputPositions !== 0) {
         const inputPosition = 31 - Math.clz32(changedInputPositions);
