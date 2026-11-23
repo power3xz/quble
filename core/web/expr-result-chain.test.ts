@@ -46,6 +46,24 @@ test("식의 결과 leaf를 읽는 식은 그 식의 입력이 바뀌면 다시 
   assert.deepEqual(notified, [14]);
 });
 
+test("앞 식과 결과 leaf를 읽는 식이 같은 입력 leaf를 읽어 한 flush에 함께 바뀌어도 최종 값이 맞다", () => {
+  // A = leaf0 + leaf1 -> 결과 leaf 2. B = leaf2 + leaf1 -> 결과 leaf 3. leaf1이 바뀌면 A와 B가 같은 round에 표시되고,
+  // B는 A의 결과 leaf가 바뀌어 다음 round에 다시 표시된다.
+  const store = createLeafStoreSubject([1, 2, 0, 0]);
+  const pool = exprPoolOf(store, [ADD, ADD]);
+  build(pool, store, 0, [STORE, 0, STORE, 1], 2);
+  build(pool, store, 1, [STORE, 2, STORE, 1], 3);
+  assert.equal(store.get(3), 5);
+  const notified: unknown[] = [];
+  store.subscribe(3, (value) => notified.push(value));
+
+  store.set(1, 5);
+
+  assert.equal(store.get(2), 6);
+  assert.equal(store.get(3), 11);
+  assert.deepEqual(notified, [11]);
+});
+
 test("결과 leaf를 두 단계 건너 읽어도 센다", () => {
   // A = leaf0 + leaf1 -> 2, B = leaf2 + leaf1 -> 3, C = leaf3 + leaf1 -> 4.
   const store = createLeafStoreSubject([1, 2, 0, 0, 0]);
