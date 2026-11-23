@@ -10,7 +10,7 @@ import { type ExprEvaluator, NO_INPUT_VALUES, SKIP_NOTHING } from "./expr-eval.t
 import { buildSkipPastOpsOfTriggers, type TExprSkipTable } from "./expr-skip-table.ts";
 import type { LeafStoreSubject } from "./leaf-store.ts";
 import { Pool } from "./pool-allocator.ts";
-import { EDGE_CHOOSE, EDGE_GROUP, EDGE_INPUT, LABEL_THEN, RuntimeGraph } from "./runtime-graph.ts";
+import { EDGE_INPUT, RuntimeGraph, type TNodeEvaluator } from "./runtime-graph.ts";
 import type { TScope } from "./scope.ts";
 import { ancestorScopeUid, type TScopeParentPool } from "./scope-uid.ts";
 
@@ -65,7 +65,7 @@ const uniqueLeavesOf = (reads: readonly number[]): number[] => {
 // 들어오면 Set으로 바꾼다.
 type TDeriveSlot = number | Set<number> | undefined;
 
-export class ExprInstancePool {
+export class ExprInstancePool implements TNodeEvaluator {
   pool: Pool<TExprInstance> = new Pool();
   evaluator: ExprEvaluator;
   store: LeafStoreSubject;
@@ -81,7 +81,7 @@ export class ExprInstancePool {
   // runPartial이 다시 세며 실행한 읽기 명령을 모으는 배열. 셀 때마다 배열을 만들지 않고 비우며 재사용한다.
   private partialReads: number[] = [];
   // 식 인스턴스 사이의 간선. 노드 번호는 식 인스턴스 번호다. pull이 들어오는 고르기 간선과 묶음 간선으로 평가할지 정한다.
-  readonly graph = new RuntimeGraph();
+  readonly graph = new RuntimeGraph(this);
   // flush 하나나 recountPending 하나에서 값이 바뀐 결과 leaf. 요청이 재귀로 평가하는 식 인스턴스도 여기에 더한다.
   // 둘 밖에서는 null이다.
   private changedResultLeaves: number[] | null = null;
@@ -196,17 +196,9 @@ export class ExprInstancePool {
       if (graph.observerCountOf(exprInstanceIndex) === 0) {
         continue;
       }
+      // 앞선 request가 재귀로 이미 셌으면 낡음 표시가 지워져 있어 다시 세지 않는다.
       try {
-        // incoming edge가 없는 인스턴스가 대부분이라 request를 거치지 않고 바로 평가한다. 앞선 request가 재귀로 이미
-        // 평가했으면 다시 셀 인스턴스가 아니다.
-        if (
-          graph.incomingOf(exprInstanceIndex, EDGE_CHOOSE) !== undefined ||
-          graph.incomingOf(exprInstanceIndex, EDGE_GROUP) !== undefined
-        ) {
-          this.request(exprInstanceIndex);
-        } else if (graph.isStale(exprInstanceIndex)) {
-          this.recount(exprInstanceIndex);
-        }
+        graph.request(exprInstanceIndex);
       } catch (error) {
         onError(error);
       }
@@ -214,64 +206,9 @@ export class ExprInstancePool {
     recountExprInstanceIndices.length = 0;
   };
 
-  // 식 인스턴스가 평가 대상이면 true를 돌려준다. 들어오는 고르기 간선이나 묶음 간선이 있으면 시작점을 먼저 요청하고,
-  // 시작점이 평가 대상이면서 그 값이 label과 맞는 간선이 하나라도 있어야 평가 대상이다. 평가 대상이고 다시 셀
-  // 인스턴스(그래프의 낡음 표시)면 다시 평가한다. 평가 대상이 아니면 표시를 그대로 둔다 - 나중에 조건이 맞을 때 그 표시로
-  // 평가한다.
-  //
-  // 시작점이 평가 대상인지까지 보는 이유는 겹친 @if다. `[c1] --(then)--> [c2] --(then)--> [x]`에서 c1이 false면 c2는
-  // 평가하지 않아 노드 값이 낡았다. 그 낡은 값이 then과 맞아도 x를 평가하면 안 된다.
-  //
-  // @if 가지나 개수 @for의 행 가지는 식 인스턴스를 가질 때 observer 하나와 간선 하나를 더한다. 두 종류의 간선 수를
-  // 합해 observer 수보다 작으면 조건 없이 가진 가지가 있다는 뜻이라 간선을 보지 않고 평가 대상이다.
-  private request = (exprInstanceIndex: number): boolean => {
-    const chooseIncoming = this.graph.incomingOf(exprInstanceIndex, EDGE_CHOOSE);
-    const groupIncoming = this.graph.incomingOf(exprInstanceIndex, EDGE_GROUP);
-    const edgeCount = ((chooseIncoming?.length ?? 0) + (groupIncoming?.length ?? 0)) / 2;
-    if (
-      edgeCount > 0 &&
-      edgeCount === this.graph.observerCountOf(exprInstanceIndex) &&
-      !this.someEdgeChooses(chooseIncoming) &&
-      !this.someRowInCount(groupIncoming)
-    ) {
-      return false;
-    }
-    if (this.graph.isStale(exprInstanceIndex)) {
-      this.recount(exprInstanceIndex);
-    }
-    return true;
-  };
-
-  // incoming은 고르기 간선의 [조건 식, then/else, ...]다. then은 조건이 truthy, else는 falsy일 때 맞는다.
-  private someEdgeChooses = (incoming: readonly number[] | undefined): boolean => {
-    if (incoming === undefined) {
-      return false;
-    }
-    for (let i = 0; i < incoming.length; i += 2) {
-      const startNode = incoming[i];
-      if (this.request(startNode) && (incoming[i + 1] === LABEL_THEN) === !!this.graph.valueOf(startNode)) {
-        return true;
-      }
-    }
-    return false;
-  };
-
-  // incoming은 묶음 간선의 [행 수 식, 행 번호 k, ...]다. k < 행 수일 때 맞는다.
-  private someRowInCount = (incoming: readonly number[] | undefined): boolean => {
-    if (incoming === undefined) {
-      return false;
-    }
-    for (let i = 0; i < incoming.length; i += 2) {
-      const startNode = incoming[i];
-      if (this.request(startNode) && incoming[i + 1] < Number(this.graph.valueOf(startNode))) {
-        return true;
-      }
-    }
-    return false;
-  };
-
-  // 다시 평가해 값이 바뀌었으면 결과 leaf에 write하고 changedResultLeaves에 더한다.
-  private recount = (exprInstanceIndex: number): void => {
+  // 그래프가 낡은 식 인스턴스를 다시 셀 때 호출한다(TNodeEvaluator). 다시 센 값을 돌려주고, 값이 바뀌었으면 결과
+  // leaf에 write하고 changedResultLeaves에 더한다. 낡음 표시 지우기와 노드 값 기록은 그래프가 한다.
+  evaluateNode = (exprInstanceIndex: number): unknown => {
     const previous = this.graph.valueOf(exprInstanceIndex);
     const value = this.run(exprInstanceIndex);
     const { resultLeaf } = this.pool.entries[exprInstanceIndex];
@@ -281,6 +218,7 @@ export class ExprInstancePool {
       this.changedResultLeaves ??= [];
       this.changedResultLeaves.push(resultLeaf);
     }
+    return value;
   };
 
   // 식 인스턴스에 바뀐 leaf를 표시한다. readLeaves에서 leafIndex인 자리의 비트를 pendingTriggerMask에 켠다. 마스크가
@@ -323,9 +261,8 @@ export class ExprInstancePool {
   private chosenPositionOf = (exprInstanceIndex: number): number =>
     this.graph.isEdgeActive(exprInstanceIndex, THEN_POSITION) ? THEN_POSITION : ELSE_POSITION;
 
-  // 식을 다시 세어 값을 돌려주고 그래프의 노드 값에 기록한다. store에 쓰지 않는다. 결과 leaf에는 늘 노드 값이 들어
-  // 있으므로(처음 값은 evaluate가 센 값이다) 결과 leaf를 읽지 않고 노드 값으로 바뀌었는지 가린다. 세기 전에
-  // pendingTriggerMask를 0으로 지운다 - 식이 throw해도 마스크가 다음 flush로 남지 않는다.
+  // 식을 다시 세어 값을 돌려준다. store에도 노드 값에도 기록하지 않는다 - 결과 leaf는 evaluateNode가, 노드 값은
+  // 그래프가 기록한다. 세기 전에 pendingTriggerMask를 0으로 지운다 - 식이 throw해도 마스크가 다음 flush로 남지 않는다.
   //
   // cache가 있는 계산 식은 runPartial이, 나머지는 runFromScratch가 센다.
   private run = (exprInstanceIndex: number): unknown => {
@@ -335,7 +272,7 @@ export class ExprInstancePool {
     return this.runFromScratch(exprInstanceIndex);
   };
 
-  // cache가 없는 식을 처음부터 다시 센다. 세기 전에 pendingTriggerMask와 낡음 표시를 지우고, 연결한 입력 인스턴스를 먼저
+  // cache가 없는 식을 처음부터 다시 센다. 세기 전에 pendingTriggerMask를 지우고, 연결한 입력 인스턴스를 먼저
   // 요청해 이번 flush의 값으로 만든다. 식에 따라 셋으로 나뉜다.
   //   - 건너뛸 부분식도 READ_LEAF도 없는 계산 식: 읽는 leaf가 바뀌지 않아 읽기를 모으지 않고 센다. 바뀐 leaf가 없고
   //     입력 값도 모두 그대로면 세지 않고 지난 값을 돌려준다.
@@ -347,7 +284,6 @@ export class ExprInstancePool {
     const instance = this.pool.entries[exprInstanceIndex];
     const changedTriggerMask = instance.pendingTriggerMask;
     instance.pendingTriggerMask = 0;
-    this.graph.clearStale(exprInstanceIndex);
     const { globalExprIndex } = instance;
     const exprInputs = this.exprInputs[globalExprIndex];
     if (exprInputs.kind === "calc" && this.evaluator.skipTable(globalExprIndex) !== null) {
@@ -358,9 +294,7 @@ export class ExprInstancePool {
         }
       }
       const expr = this.evaluator.exprBytes[globalExprIndex];
-      const value = this.evaluator.runExpr(expr, instance.pairs, null, null, SKIP_NOTHING, null, instance.inputValues);
-      this.graph.setValue(exprInstanceIndex, value);
-      return value;
+      return this.evaluator.runExpr(expr, instance.pairs, null, null, SKIP_NOTHING, null, instance.inputValues);
     }
     if (exprInputs.kind === "ternary") {
       const previousChosenPosition = this.chosenPositionOf(exprInstanceIndex);
@@ -488,7 +422,7 @@ export class ExprInstancePool {
   ): number => {
     const linked = this.inputInstanceAt(exprInstanceIndex, inputPosition);
     if (linked !== undefined) {
-      this.request(linked);
+      this.graph.request(linked);
       return linked;
     }
     return this.linkInputInstance(exprInstanceIndex, inputGlobalExprIndex, inputPosition);
@@ -552,7 +486,7 @@ export class ExprInstancePool {
       this.markShared(input);
       this.subscribeInputs(input);
     } else {
-      this.request(input);
+      this.graph.request(input);
     }
     this.retainByExpr(input, exprInstanceIndex, inputPosition);
     return input;
@@ -689,7 +623,7 @@ export class ExprInstancePool {
   // 값이 바뀐 결과 leaf는 바로 notify한다. 가지는 flush의 notify 단계에서 다시 붙어, 바뀐 결과 leaf를 돌려줄 flush가
   // 이미 끝났다.
   recountPending = (exprInstanceIndex: number): void => {
-    this.request(exprInstanceIndex);
+    this.graph.request(exprInstanceIndex);
     const resultLeaves = this.changedResultLeaves;
     this.changedResultLeaves = null;
     if (resultLeaves !== null) {
@@ -763,7 +697,6 @@ export class ExprInstancePool {
     const cache = instance.cache as unknown[];
     let changedTriggerMask = instance.pendingTriggerMask;
     instance.pendingTriggerMask = 0;
-    this.graph.clearStale(exprInstanceIndex);
     if (instance.inputValues !== NO_INPUT_VALUES) {
       const { inputs } = this.exprInputs[globalExprIndex] as Extract<TExprInputs, { kind: "calc" }>;
       let changedInputPositions = this.linkCalcInputs(exprInstanceIndex, inputs);
@@ -785,15 +718,12 @@ export class ExprInstancePool {
         ? table.triggerNumberToSkipPastOps[31 - Math.clz32(changedTriggerMask)]
         : buildSkipPastOpsOfTriggers(table, expr, changedTriggerMask);
     if (!table.hasIndexAccess) {
-      const value = this.evaluator.reevalExpr(expr, pairs, table, cache, skipPastOps, null, instance.inputValues);
-      this.graph.setValue(exprInstanceIndex, value);
-      return value;
+      return this.evaluator.reevalExpr(expr, pairs, table, cache, skipPastOps, null, instance.inputValues);
     }
     // 입력을 요청하다 다른 인스턴스의 runPartial이 이 배열을 사용했을 수 있어, 입력을 요청한 뒤에 비운다.
     const reads = this.partialReads;
     reads.length = 0;
     const value = this.evaluator.reevalExpr(expr, pairs, table, cache, skipPastOps, reads, instance.inputValues);
-    this.graph.setValue(exprInstanceIndex, value);
     this.resubscribeMovedLeaves(exprInstanceIndex, table, reads);
     return value;
   };

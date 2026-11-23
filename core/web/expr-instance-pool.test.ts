@@ -154,14 +154,14 @@ test("pendingTriggerMask가 이미 0이 아닌 식 인스턴스는 push가 다�
   const { pool, exprInstanceIndex, store } = build(sum());
   pool.subscribeInputs(exprInstanceIndex);
   rest(pool, store, exprInstanceIndex);
-  // pull은 목록에 든 식 인스턴스마다 incoming 고르기 간선을 본다. 그 횟수로 목록에 들었는지 본다.
-  const { incomingOf } = pool.graph;
+  // pull은 목록에 든 식 인스턴스마다 그래프에 요청한다. 그 횟수로 목록에 들었는지 본다.
+  const { request } = pool.graph;
   let looks = 0;
-  pool.graph.incomingOf = (node, kind) => {
-    if (node === exprInstanceIndex && kind === EDGE_CHOOSE) {
+  pool.graph.request = (node) => {
+    if (node === exprInstanceIndex) {
       looks++;
     }
-    return incomingOf(node, kind);
+    return request(node);
   };
   store.set(0, 10);
   assert.notEqual(looks, 0, "마스크가 0이던 첫 flush에는 목록에 든다");

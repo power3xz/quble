@@ -5,10 +5,37 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { EDGE_CHOOSE, EDGE_GROUP, EDGE_INPUT, LABEL_ELSE, LABEL_THEN, RuntimeGraph } from "./runtime-graph.ts";
+import {
+  EDGE_CHOOSE,
+  EDGE_GROUP,
+  EDGE_INPUT,
+  LABEL_ELSE,
+  LABEL_THEN,
+  RuntimeGraph,
+  type TNodeEvaluator,
+} from "./runtime-graph.ts";
+
+// 노드를 평가하지 않는 테스트의 평가기. 호출되면 테스트가 잘못된 것이다.
+const UNUSED_EVALUATOR: TNodeEvaluator = {
+  evaluateNode: () => {
+    throw new Error("평가하지 않는 테스트다");
+  },
+};
+
+// 평가한 노드를 순서대로 evaluated에 담고, newValues[node]를 그 노드의 새 값으로 돌려주는 평가기를 단 그래프.
+const recordingGraphOf = (newValues: Record<number, unknown>) => {
+  const evaluated: number[] = [];
+  const graph = new RuntimeGraph({
+    evaluateNode: (node) => {
+      evaluated.push(node);
+      return newValues[node];
+    },
+  });
+  return { graph, evaluated };
+};
 
 test("간선을 더하면 끝점의 incoming에 [시작점, label], 시작점의 outgoing에 [끝점, label]이 든다", () => {
-  const graph = new RuntimeGraph();
+  const graph = new RuntimeGraph(UNUSED_EVALUATOR);
   graph.addEdge(0, 1, EDGE_CHOOSE, LABEL_THEN);
 
   assert.deepEqual(graph.incomingOf(1, EDGE_CHOOSE), [0, LABEL_THEN]);
@@ -18,7 +45,7 @@ test("간선을 더하면 끝점의 incoming에 [시작점, label], 시작점의
 });
 
 test("간선을 지우면 그 간선만 끝점의 incoming과 시작점의 outgoing에서 빠진다", () => {
-  const graph = new RuntimeGraph();
+  const graph = new RuntimeGraph(UNUSED_EVALUATOR);
   graph.addEdge(0, 1, EDGE_CHOOSE, LABEL_THEN);
   graph.addEdge(2, 1, EDGE_CHOOSE, LABEL_ELSE);
   graph.addEdge(0, 3, EDGE_CHOOSE, LABEL_THEN);
@@ -33,7 +60,7 @@ test("간선을 지우면 그 간선만 끝점의 incoming과 시작점의 outgo
 
 test("시작점과 끝점이 같은 간선이 둘이면 label이 같은 간선만 지운다", () => {
   // `@if (c) { ${x} } @else { ${x} }`에서 두 가지가 x를 공유하면 c -> x 간선이 then과 else로 둘이다.
-  const graph = new RuntimeGraph();
+  const graph = new RuntimeGraph(UNUSED_EVALUATOR);
   graph.addEdge(0, 1, EDGE_CHOOSE, LABEL_THEN);
   graph.addEdge(0, 1, EDGE_CHOOSE, LABEL_ELSE);
   assert.deepEqual(graph.incomingOf(1, EDGE_CHOOSE), [0, LABEL_THEN, 0, LABEL_ELSE]);
@@ -46,7 +73,7 @@ test("시작점과 끝점이 같은 간선이 둘이면 label이 같은 간선�
 
 test("종류가 다른 간선은 목록이 따로라, 양 끝과 label이 같아도 지우는 종류의 간선만 빠진다", () => {
   // 묶음 간선의 label 0은 개수 @for의 행 0이고, 값 입력 간선의 label 0은 입력 자리 0이다. 숫자가 같아도 다른 간선이다.
-  const graph = new RuntimeGraph();
+  const graph = new RuntimeGraph(UNUSED_EVALUATOR);
   graph.addEdge(0, 1, EDGE_GROUP, 0);
   graph.addEdge(0, 1, EDGE_INPUT, 0);
   assert.deepEqual(graph.incomingOf(1, EDGE_GROUP), [0, 0]);
@@ -61,7 +88,7 @@ test("종류가 다른 간선은 목록이 따로라, 양 끝과 label이 같아
 });
 
 test("노드의 마지막 간선을 지우면 그 노드의 목록이 undefined가 된다", () => {
-  const graph = new RuntimeGraph();
+  const graph = new RuntimeGraph(UNUSED_EVALUATOR);
   graph.addEdge(0, 1, EDGE_INPUT, 2);
   assert.deepEqual(graph.incomingOf(1, EDGE_INPUT), [0, 2]);
 
@@ -72,7 +99,7 @@ test("노드의 마지막 간선을 지우면 그 노드의 목록이 undefined�
 });
 
 test("낡음 표시는 표시한 노드에만 켜지고 지우면 꺼진다", () => {
-  const graph = new RuntimeGraph();
+  const graph = new RuntimeGraph(UNUSED_EVALUATOR);
   graph.addEdge(0, 1, EDGE_INPUT, 0);
 
   graph.markStale(1);
@@ -84,7 +111,7 @@ test("낡음 표시는 표시한 노드에만 켜지고 지우면 꺼진다", ()
 });
 
 test("clear하면 낡음 표시도 없어진다", () => {
-  const graph = new RuntimeGraph();
+  const graph = new RuntimeGraph(UNUSED_EVALUATOR);
   graph.addEdge(0, 1, EDGE_INPUT, 0);
   graph.markStale(1);
   assert.equal(graph.isStale(1), true);
@@ -103,7 +130,7 @@ const THEN_BIT = 1 << THEN_POSITION;
 const ELSE_BIT = 1 << ELSE_POSITION;
 
 test("활성 간선을 설정하지 않은 노드는 들어오는 간선이 모두 활성이다", () => {
-  const graph = new RuntimeGraph();
+  const graph = new RuntimeGraph(UNUSED_EVALUATOR);
   graph.addEdge(0, 2, EDGE_INPUT, COND_POSITION);
   graph.addEdge(1, 2, EDGE_INPUT, THEN_POSITION);
 
@@ -113,7 +140,7 @@ test("활성 간선을 설정하지 않은 노드는 들어오는 간선이 모�
 
 test("활성 간선은 설정한 노드에만 적용되고 다시 설정하면 바뀐다", () => {
   // 삼항 노드 3이 cond와 참 갈래를 읽다가 거짓 갈래로 바꾼다. 노드 4는 노드 1을 읽는 다른 노드다.
-  const graph = new RuntimeGraph();
+  const graph = new RuntimeGraph(UNUSED_EVALUATOR);
   graph.addEdge(0, 3, EDGE_INPUT, COND_POSITION);
   graph.addEdge(1, 3, EDGE_INPUT, THEN_POSITION);
   graph.addEdge(1, 4, EDGE_INPUT, COND_POSITION);
@@ -130,7 +157,7 @@ test("활성 간선은 설정한 노드에만 적용되고 다시 설정하면 �
 });
 
 test("resetActiveEdges하면 들어오는 간선이 모두 활성으로 돌아간다", () => {
-  const graph = new RuntimeGraph();
+  const graph = new RuntimeGraph(UNUSED_EVALUATOR);
   graph.addEdge(0, 1, EDGE_INPUT, COND_POSITION);
   graph.addEdge(2, 1, EDGE_INPUT, ELSE_POSITION);
   graph.setActiveEdges(1, COND_BIT);
@@ -142,7 +169,7 @@ test("resetActiveEdges하면 들어오는 간선이 모두 활성으로 돌아�
 });
 
 test("clear하면 활성 간선 설정도 없어진다", () => {
-  const graph = new RuntimeGraph();
+  const graph = new RuntimeGraph(UNUSED_EVALUATOR);
   graph.addEdge(0, 1, EDGE_INPUT, COND_POSITION);
   graph.addEdge(2, 1, EDGE_INPUT, ELSE_POSITION);
   graph.setActiveEdges(1, COND_BIT);
@@ -157,7 +184,7 @@ test("clear하면 활성 간선 설정도 없어진다", () => {
 test("낡음 표시는 값 입력 간선을 깊이 우선으로 따라가며 켜고, 새로 켠 노드를 그 순서로 reached에 담는다", () => {
   //   0 -> 1 -> 3
   //   0 -> 2 -> 3
-  const graph = new RuntimeGraph();
+  const graph = new RuntimeGraph(UNUSED_EVALUATOR);
   graph.addEdge(0, 1, EDGE_INPUT, 0);
   graph.addEdge(0, 2, EDGE_INPUT, 0);
   graph.addEdge(1, 3, EDGE_INPUT, 0);
@@ -175,7 +202,7 @@ test("낡음 표시는 값 입력 간선을 깊이 우선으로 따라가며 켜
 
 test("이미 낡은 노드에서 멈춰 그 아래로 내려가지 않는다", () => {
   //   0 -> 1 -> 2, 1은 이미 낡음
-  const graph = new RuntimeGraph();
+  const graph = new RuntimeGraph(UNUSED_EVALUATOR);
   graph.addEdge(0, 1, EDGE_INPUT, 0);
   graph.addEdge(1, 2, EDGE_INPUT, 0);
   graph.markStale(1);
@@ -189,7 +216,7 @@ test("이미 낡은 노드에서 멈춰 그 아래로 내려가지 않는다", (
 
 test("활성이 아닌 값 입력 간선으로는 낡음 표시를 올리지 않는다", () => {
   // 삼항 1이 거짓 갈래를 골라 참 갈래 자리로 들어오는 0 -> 1은 활성이 아니다.
-  const graph = new RuntimeGraph();
+  const graph = new RuntimeGraph(UNUSED_EVALUATOR);
   graph.addEdge(0, 1, EDGE_INPUT, THEN_POSITION);
   graph.setActiveEdges(1, COND_BIT | ELSE_BIT);
   const reached: number[] = [];
@@ -201,7 +228,7 @@ test("활성이 아닌 값 입력 간선으로는 낡음 표시를 올리지 않
 });
 
 test("고르기 간선과 묶음 간선으로는 낡음 표시를 올리지 않는다", () => {
-  const graph = new RuntimeGraph();
+  const graph = new RuntimeGraph(UNUSED_EVALUATOR);
   graph.addEdge(0, 1, EDGE_CHOOSE, LABEL_THEN);
   graph.addEdge(0, 2, EDGE_GROUP, 0);
   const reached: number[] = [];
@@ -214,7 +241,7 @@ test("고르기 간선과 묶음 간선으로는 낡음 표시를 올리지 않�
 });
 
 test("노드 값은 설정한 노드에만 들어가고, 설정하지 않은 노드는 undefined다", () => {
-  const graph = new RuntimeGraph();
+  const graph = new RuntimeGraph(UNUSED_EVALUATOR);
 
   graph.setValue(1, "a");
 
@@ -224,7 +251,7 @@ test("노드 값은 설정한 노드에만 들어가고, 설정하지 않은 노
 });
 
 test("clear하면 노드 값도 없어진다", () => {
-  const graph = new RuntimeGraph();
+  const graph = new RuntimeGraph(UNUSED_EVALUATOR);
   graph.setValue(1, "a");
   assert.equal(graph.valueOf(1), "a");
 
@@ -234,7 +261,7 @@ test("clear하면 노드 값도 없어진다", () => {
 });
 
 test("observer 수는 더하고 뺀 만큼이고, 한 번도 더하지 않은 노드는 0이다", () => {
-  const graph = new RuntimeGraph();
+  const graph = new RuntimeGraph(UNUSED_EVALUATOR);
 
   graph.addObserver(1);
   graph.addObserver(1);
@@ -245,7 +272,7 @@ test("observer 수는 더하고 뺀 만큼이고, 한 번도 더하지 않은 �
 });
 
 test("clear하면 observer 수도 0이 된다", () => {
-  const graph = new RuntimeGraph();
+  const graph = new RuntimeGraph(UNUSED_EVALUATOR);
   graph.addObserver(1);
   assert.equal(graph.observerCountOf(1), 1);
 
@@ -255,7 +282,7 @@ test("clear하면 observer 수도 0이 된다", () => {
 });
 
 test("clear하면 모든 종류의 간선이 없어진다", () => {
-  const graph = new RuntimeGraph();
+  const graph = new RuntimeGraph(UNUSED_EVALUATOR);
   graph.addEdge(0, 1, EDGE_CHOOSE, LABEL_THEN);
   graph.addEdge(0, 1, EDGE_INPUT, 0);
   assert.deepEqual(graph.incomingOf(1, EDGE_CHOOSE), [0, LABEL_THEN]);
@@ -267,4 +294,81 @@ test("clear하면 모든 종류의 간선이 없어진다", () => {
   assert.equal(graph.incomingOf(1, EDGE_INPUT), undefined);
   assert.equal(graph.outgoingOf(0, EDGE_CHOOSE), undefined);
   assert.equal(graph.outgoingOf(0, EDGE_INPUT), undefined);
+});
+
+test("낡은 노드를 요청하면 평가해 값을 기록하고 낡음 표시를 지우며, 낡지 않은 노드는 평가하지 않는다", () => {
+  const { graph, evaluated } = recordingGraphOf({ 0: "a" });
+  graph.addObserver(0);
+  graph.markStale(0);
+
+  assert.equal(graph.request(0), true);
+  assert.deepEqual(evaluated, [0]);
+  assert.equal(graph.valueOf(0), "a");
+  assert.equal(graph.isStale(0), false);
+
+  assert.equal(graph.request(0), true);
+  assert.deepEqual(evaluated, [0], "낡지 않아 다시 평가하지 않는다");
+});
+
+test("고르기 간선의 시작점을 먼저 평가하고, 그 값이 label과 맞으면 끝점을 평가한다", () => {
+  // `@if (c) { ${x} }` - [c(0)] --(then)--> [x(1)]. c는 root 가지가 든다.
+  const { graph, evaluated } = recordingGraphOf({ 0: true, 1: "x" });
+  graph.addObserver(0);
+  graph.addObserver(1);
+  graph.addEdge(0, 1, EDGE_CHOOSE, LABEL_THEN);
+  graph.markStale(0);
+  graph.markStale(1);
+
+  assert.equal(graph.request(1), true);
+  assert.deepEqual(evaluated, [0, 1]);
+});
+
+test("겹친 @if에서 바깥 조건이 고르지 않으면 안쪽 조건의 낡은 값이 맞아도 끝점을 평가하지 않는다", () => {
+  // [c1(0)] --(then)--> [c2(1)] --(then)--> [x(2)]. c1은 false로 셌고, c2는 낡았는데 지난 값이 true다.
+  const { graph, evaluated } = recordingGraphOf({});
+  graph.addObserver(0);
+  graph.addObserver(1);
+  graph.addEdge(0, 1, EDGE_CHOOSE, LABEL_THEN);
+  graph.addObserver(2);
+  graph.addEdge(1, 2, EDGE_CHOOSE, LABEL_THEN);
+  graph.setValue(0, false);
+  graph.setValue(1, true);
+  graph.markStale(1);
+  graph.markStale(2);
+
+  assert.equal(graph.request(2), false);
+  assert.deepEqual(evaluated, []);
+  assert.equal(graph.isStale(1), true, "평가 대상이 아니면 낡음 표시를 그대로 둔다");
+  assert.equal(graph.isStale(2), true);
+});
+
+test("묶음 간선은 행 번호가 행 수보다 작을 때만 끝점을 평가한다", () => {
+  // 행 수 노드(0)의 값이 2다. 행 1의 노드(1)는 평가하고, 행 2의 노드(2)는 평가하지 않는다.
+  const { graph, evaluated } = recordingGraphOf({ 1: "row1", 2: "row2" });
+  graph.addObserver(0);
+  graph.setValue(0, 2);
+  graph.addObserver(1);
+  graph.addEdge(0, 1, EDGE_GROUP, 1);
+  graph.addObserver(2);
+  graph.addEdge(0, 2, EDGE_GROUP, 2);
+  graph.markStale(1);
+  graph.markStale(2);
+
+  assert.equal(graph.request(1), true);
+  assert.equal(graph.request(2), false);
+  assert.deepEqual(evaluated, [1]);
+});
+
+test("고르기 간선 없이 드는 observer가 있으면 조건과 상관없이 평가한다", () => {
+  // x(1)를 root 가지와 `@if (c) { ${x} }`의 then 가지가 함께 든다. observer 2, 고르기 간선 1. c(0)는 false다.
+  const { graph, evaluated } = recordingGraphOf({ 1: "x" });
+  graph.addObserver(0);
+  graph.setValue(0, false);
+  graph.addObserver(1);
+  graph.addObserver(1);
+  graph.addEdge(0, 1, EDGE_CHOOSE, LABEL_THEN);
+  graph.markStale(1);
+
+  assert.equal(graph.request(1), true);
+  assert.deepEqual(evaluated, [1]);
 });

@@ -1,7 +1,8 @@
 // 식 인스턴스 의존 그래프 - 노드는 식 인스턴스 번호다. 간선 A -> B는 B를 평가하기 전에 A를 먼저 확정해야 한다는
 // 뜻이다. 노드마다 간선 종류별로 incoming과 outgoing 목록을 두고, 목록에는 [상대 노드, label]을 나란히 담는다.
 //
-// label은 간선에 붙은 숫자이고 그 뜻은 간선 종류가 정한다. 그래프는 label을 저장하고 비교하기만 한다.
+// label은 간선에 붙은 숫자이고 그 뜻은 간선 종류가 정한다. 고르기 간선과 묶음 간선의 label은 request가 시작점
+// 노드의 값과 비교해, 끝점이 평가 대상인지 정한다.
 
 // 고르기 간선. 시작점은 @if의 조건 식이고 label은 LABEL_THEN이나 LABEL_ELSE다. `@if (c) { ${x} }`면
 // `[c] --(then)--> [x]`이고, flush의 pull은 c의 값이 then과 맞을 때만 x를 평가한다.
@@ -21,6 +22,12 @@ export const LABEL_ELSE = 1;
 // 한다.
 const ALL_EDGES_ACTIVE = -1;
 
+// 그래프가 낡은 노드를 다시 셀 때 호출하는 쪽. 그래프는 노드가 무엇으로 값을 내는지 모르고, 낡음 표시를 지운 뒤
+// 돌려받은 값을 노드 값에 기록한다.
+export interface TNodeEvaluator {
+  evaluateNode(node: number): unknown;
+}
+
 export class RuntimeGraph {
   // incoming[kind][node]은 [시작점, label, 시작점, label, ...], outgoing[kind][node]은 [끝점, label, 끝점, label, ...]이다.
   // 간선이 없는 노드는 undefined다.
@@ -36,6 +43,11 @@ export class RuntimeGraph {
   // 노드 번호로 인덱싱한다. 노드의 값을 그래프 밖으로 꺼내 쓰는 쪽(observer) 수다. 지금 observer는 식 인스턴스를 든
   // 가지(DOM)다. 한 번도 더하지 않은 노드는 undefined다.
   private observerCounts: number[] = [];
+  private nodeEvaluator: TNodeEvaluator;
+
+  constructor(nodeEvaluator: TNodeEvaluator) {
+    this.nodeEvaluator = nodeEvaluator;
+  }
 
   addEdge = (startNode: number, endNode: number, kind: TEdgeKind, label: number): void => {
     addToList(this.outgoing[kind], startNode, endNode, label);
@@ -115,6 +127,68 @@ export class RuntimeGraph {
       reached.push(output);
       this.markStaleDownstream(output, reached);
     }
+  };
+
+  // 노드가 평가 대상이면 true를 돌려준다. 들어오는 고르기 간선이나 묶음 간선이 있으면 시작점을 먼저 요청하고,
+  // 시작점이 평가 대상이면서 그 값이 label과 맞는 간선이 하나라도 있어야 평가 대상이다. 평가 대상이고 낡았으면
+  // 다시 센다(recount). 평가 대상이 아니면 낡음 표시를 그대로 둔다 - 나중에 조건이 맞을 때 그 표시로 센다.
+  //
+  // 시작점이 평가 대상인지까지 보는 이유는 겹친 @if다. `[c1] --(then)--> [c2] --(then)--> [x]`에서 c1이 false면 c2는
+  // 세지 않아 노드 값이 낡았다. 그 낡은 값이 then과 맞아도 x를 세면 안 된다.
+  //
+  // @if 가지나 개수 @for의 행 가지는 노드의 observer가 될 때 간선 하나를 함께 건다. 두 종류의 간선 수를 합해
+  // observer 수보다 작으면 조건 없이 보는 observer가 있다는 뜻이라 간선을 보지 않고 평가 대상이다.
+  request = (node: number): boolean => {
+    const chooseIncoming = this.incoming[EDGE_CHOOSE][node];
+    const groupIncoming = this.incoming[EDGE_GROUP][node];
+    const edgeCount = ((chooseIncoming?.length ?? 0) + (groupIncoming?.length ?? 0)) / 2;
+    if (
+      edgeCount > 0 &&
+      edgeCount === this.observerCountOf(node) &&
+      !this.someEdgeChooses(chooseIncoming) &&
+      !this.someRowInCount(groupIncoming)
+    ) {
+      return false;
+    }
+    if (this.isStale(node)) {
+      this.recount(node);
+    }
+    return true;
+  };
+
+  // 낡음 표시를 지우고 노드를 평가해 값을 기록한다. 표시를 평가 전에 지워, 평가가 throw해도 표시가 다음 flush로
+  // 남지 않는다.
+  private recount = (node: number): void => {
+    this.stale[node] = false;
+    this.values[node] = this.nodeEvaluator.evaluateNode(node);
+  };
+
+  // incoming은 고르기 간선의 [조건 노드, then/else, ...]다. then은 조건 값이 truthy, else는 falsy일 때 맞는다.
+  private someEdgeChooses = (incoming: readonly number[] | undefined): boolean => {
+    if (incoming === undefined) {
+      return false;
+    }
+    for (let i = 0; i < incoming.length; i += 2) {
+      const startNode = incoming[i];
+      if (this.request(startNode) && (incoming[i + 1] === LABEL_THEN) === !!this.values[startNode]) {
+        return true;
+      }
+    }
+    return false;
+  };
+
+  // incoming은 묶음 간선의 [행 수 노드, 행 번호 k, ...]다. k < 행 수일 때 맞는다.
+  private someRowInCount = (incoming: readonly number[] | undefined): boolean => {
+    if (incoming === undefined) {
+      return false;
+    }
+    for (let i = 0; i < incoming.length; i += 2) {
+      const startNode = incoming[i];
+      if (this.request(startNode) && incoming[i + 1] < Number(this.values[startNode])) {
+        return true;
+      }
+    }
+    return false;
   };
 
   // 설정을 지워 들어오는 간선을 모두 활성으로 되돌린다. 노드 번호를 반납하기 전에 호출해, 번호를 재사용한 노드가 옛
