@@ -1543,7 +1543,7 @@ export class VM {
     } else {
       value = exprInstancePool.valueOf(exprInstanceIndex);
     }
-    exprInstancePool.retainByBranch(exprInstanceIndex);
+    exprInstancePool.graph.addObserver(exprInstanceIndex);
     const branch = this.branchAt(branchIndex);
     addExprInstanceToBranch(branch, exprInstanceIndex);
     // 가지에 간선의 시작점이 있으면 그 시작점에서 이 식 인스턴스로 간선을 건다. 가지가 없어질 때 freeBranchTree가 지운다.

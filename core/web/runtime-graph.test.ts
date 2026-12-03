@@ -5,21 +5,15 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import {
-  EDGE_CHOOSE,
-  EDGE_GROUP,
-  EDGE_INPUT,
-  LABEL_ELSE,
-  LABEL_THEN,
-  RuntimeGraph,
-  type TNodeEvaluator,
-} from "./runtime-graph.ts";
+import { EDGE_CHOOSE, EDGE_GROUP, EDGE_INPUT, LABEL_ELSE, LABEL_THEN, RuntimeGraph } from "./runtime-graph.ts";
 
-// 노드를 평가하지 않는 테스트의 평가기. 호출되면 테스트가 잘못된 것이다.
-const UNUSED_EVALUATOR: TNodeEvaluator = {
+// 노드를 평가하지 않는 테스트의 식 층. 평가가 호출되면 테스트가 잘못된 것이다. 반납은 그래프 상태만 보므로 아무것도
+// 하지 않는다.
+const UNUSED_EVALUATOR: ConstructorParameters<typeof RuntimeGraph>[0] = {
   evaluateNode: () => {
     throw new Error("평가하지 않는 테스트다");
   },
+  free: () => {},
 };
 
 // 평가한 노드를 순서대로 evaluated에 담고, newValues[node]를 그 노드의 새 값으로 돌려주는 평가기를 단 그래프.
@@ -30,6 +24,7 @@ const recordingGraphOf = (newValues: Record<number, unknown>) => {
       evaluated.push(node);
       return newValues[node];
     },
+    free: () => {},
   });
   return { graph, evaluated };
 };
@@ -269,6 +264,75 @@ test("observer 수는 더하고 뺀 만큼이고, 한 번도 더하지 않은 �
 
   assert.equal(graph.observerCountOf(1), 1);
   assert.equal(graph.observerCountOf(0), 0);
+});
+
+// 반납한 노드를 순서대로 freed에 담는 그래프.
+const freeingGraph = () => {
+  const freed: number[] = [];
+  const graph = new RuntimeGraph({ ...UNUSED_EVALUATOR, free: (node) => freed.push(node) });
+  return { graph, freed };
+};
+
+test("observer가 0이 되고 값 입력으로 읽는 노드도 없으면 반납한다", () => {
+  const { graph, freed } = freeingGraph();
+  graph.addObserver(0);
+  graph.addObserver(0);
+
+  graph.removeObserver(0);
+  assert.deepEqual(freed, [], "observer가 남아 있으면 반납하지 않는다");
+  graph.removeObserver(0);
+
+  assert.deepEqual(freed, [0]);
+});
+
+test("값 입력으로 읽는 노드가 있으면 observer가 0이어도 반납하지 않고, 그 간선을 지우면 반납한다", () => {
+  const { graph, freed } = freeingGraph();
+  graph.addObserver(0);
+  graph.addEdge(0, 1, EDGE_INPUT, 0);
+
+  graph.removeObserver(0);
+  assert.deepEqual(freed, []);
+  graph.removeEdge(0, 1, EDGE_INPUT, 0);
+
+  assert.deepEqual(freed, [0]);
+});
+
+test("고르기 간선을 지워도 시작점은 반납하지 않는다", () => {
+  const { graph, freed } = freeingGraph();
+  graph.addEdge(0, 1, EDGE_CHOOSE, LABEL_THEN);
+
+  graph.removeEdge(0, 1, EDGE_CHOOSE, LABEL_THEN);
+
+  assert.deepEqual(freed, []);
+});
+
+test("노드를 반납하면 들어오는 값 입력 간선을 놓아, 다른 쪽이 읽지 않는 입력 노드도 함께 반납한다", () => {
+  // 0 -> 2 (자리 0), 1 -> 2 (자리 1). 1은 3도 읽는다.
+  const { graph, freed } = freeingGraph();
+  graph.addEdge(0, 2, EDGE_INPUT, 0);
+  graph.addEdge(1, 2, EDGE_INPUT, 1);
+  graph.addEdge(1, 3, EDGE_INPUT, 0);
+  graph.addObserver(2);
+
+  graph.removeObserver(2);
+
+  assert.deepEqual(freed, [2, 0]);
+  assert.equal(graph.incomingOf(2, EDGE_INPUT), undefined);
+  assert.deepEqual(graph.outgoingOf(1, EDGE_INPUT), [3, 0]);
+});
+
+test("반납한 노드는 낡음 표시, 노드 값, 활성 간선 설정을 물려주지 않는다", () => {
+  const { graph } = freeingGraph();
+  graph.addObserver(0);
+  graph.markStale(0);
+  graph.setValue(0, "a");
+  graph.setActiveEdges(0, 0b01);
+
+  graph.removeObserver(0);
+
+  assert.equal(graph.isStale(0), false);
+  assert.equal(graph.valueOf(0), undefined);
+  assert.equal(graph.isEdgeActive(0, 1), true);
 });
 
 test("clear하면 observer 수도 0이 된다", () => {

@@ -45,7 +45,7 @@ const build = (calc: Uint8Array) => {
     new Pool<number>(),
   );
   const calcInstance = pool.create(1, PAIRS, SCOPE_UID);
-  pool.retainByBranch(calcInstance);
+  pool.graph.addObserver(calcInstance);
   store.write(RESULT, pool.evaluate(calcInstance));
   pool.bindResultLeaf(calcInstance, RESULT);
   pool.subscribeInputs(calcInstance);

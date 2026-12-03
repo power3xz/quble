@@ -4,6 +4,8 @@
 // label은 간선에 붙은 숫자이고 그 뜻은 간선 종류가 정한다. 고르기 간선과 묶음 간선의 label은 request가 시작점
 // 노드의 값과 비교해, 끝점이 평가 대상인지 정한다.
 
+import type { ExprInstancePool } from "./expr-layer.ts";
+
 // 고르기 간선. 시작점은 @if의 조건 식이고 label은 LABEL_THEN이나 LABEL_ELSE다. `@if (c) { ${x} }`면
 // `[c] --(then)--> [x]`이고, flush의 pull은 c의 값이 then과 맞을 때만 x를 평가한다.
 export const EDGE_CHOOSE = 0;
@@ -30,12 +32,6 @@ export interface TInputReader {
   inputValueAt(node: number, position: number): unknown;
 }
 
-// 그래프가 낡은 노드를 다시 셀 때 호출하는 쪽. 그래프는 노드가 무엇으로 값을 내는지 모르고, 낡음 표시를 지운 뒤
-// 돌려받은 값을 노드 값에 기록한다. 노드 평가는 입력 값을 inputs로 꺼낸다.
-export interface TNodeEvaluator {
-  evaluateNode(node: number, inputs: TInputReader): unknown;
-}
-
 export class RuntimeGraph implements TInputReader {
   // incoming[kind][node]은 [시작점, label, 시작점, label, ...], outgoing[kind][node]은 [끝점, label, 끝점, label, ...]이다.
   // 간선이 없는 노드는 undefined다.
@@ -51,10 +47,12 @@ export class RuntimeGraph implements TInputReader {
   // 노드 번호로 인덱싱한다. 노드의 값을 그래프 밖으로 꺼내 쓰는 쪽(observer) 수다. 지금 observer는 식 인스턴스를 든
   // 가지(DOM)다. 한 번도 더하지 않은 노드는 undefined다.
   private observerCounts: number[] = [];
-  private nodeEvaluator: TNodeEvaluator;
+  // 노드가 가리키는 식 인스턴스. 그래프는 낡은 노드를 다시 셀 때 evaluateNode를 호출해 돌려받은 값을 노드 값에 기록하고,
+  // 노드를 반납할 때 free를 호출한다.
+  private exprs: Pick<ExprInstancePool, "evaluateNode" | "free">;
 
-  constructor(nodeEvaluator: TNodeEvaluator) {
-    this.nodeEvaluator = nodeEvaluator;
+  constructor(exprs: Pick<ExprInstancePool, "evaluateNode" | "free">) {
+    this.exprs = exprs;
   }
 
   addEdge = (startNode: number, endNode: number, kind: TEdgeKind, label: number): void => {
@@ -62,10 +60,14 @@ export class RuntimeGraph implements TInputReader {
     addToList(this.incoming[kind], endNode, startNode, label);
   };
 
-  // 양 끝, 종류, label이 같은 간선 하나를 지운다.
+  // 양 끝, 종류, label이 같은 간선 하나를 지운다. 값 입력 간선이면 시작점을 읽는 쪽이 하나 줄었으므로 시작점을
+  // freeIfUnheld로 반납한다.
   removeEdge = (startNode: number, endNode: number, kind: TEdgeKind, label: number): void => {
     removeFromList(this.incoming[kind], endNode, startNode, label);
     removeFromList(this.outgoing[kind], startNode, endNode, label);
+    if (kind === EDGE_INPUT) {
+      this.freeIfUnheld(startNode);
+    }
   };
 
   incomingOf = (node: number, kind: TEdgeKind): readonly number[] | undefined => this.incoming[kind][node];
@@ -98,11 +100,36 @@ export class RuntimeGraph implements TInputReader {
     this.observerCounts[node] = this.observerCountOf(node) + 1;
   };
 
+  // 하나 빼고, 값 입력으로 읽는 노드도 없으면 반납한다(freeIfUnheld).
   removeObserver = (node: number): void => {
     this.observerCounts[node]--;
+    this.freeIfUnheld(node);
   };
 
   observerCountOf = (node: number): number => this.observerCounts[node] ?? 0;
+
+  // observer도 값 입력으로 읽는 노드도 없으면 노드를 반납한다. 낡음 표시, 활성 간선, 노드 값을 지우고 식 인스턴스를
+  // 반납한 뒤(free), 들어오는 값 입력 간선을 놓는다. 그 시작점도 읽는 쪽이 없으면 removeEdge가 함께 반납한다. 입력을
+  // 연결하던 중 throw한 노드도 그때까지 건 간선이 있어 여기서 놓인다.
+  //
+  // 쉬는 동안 낡음 표시가 남은 채 반납될 수 있고, 삼항은 활성 간선을 좁혀 두었다. 번호를 재사용한 새 노드가 물려받지
+  // 않게 둘 다 되돌린다. 노드 값도 지워 반납한 값을 붙들지 않는다.
+  freeIfUnheld = (node: number): void => {
+    if (this.observerCountOf(node) > 0 || this.outgoing[EDGE_INPUT][node] !== undefined) {
+      return;
+    }
+    this.clearStale(node);
+    this.resetActiveEdges(node);
+    this.setValue(node, undefined);
+    this.exprs.free(node);
+    // removeEdge가 이 목록에서 간선을 하나씩 빼므로, 지울 때마다 목록을 다시 읽어 끝 간선부터 놓는다.
+    let incoming = this.incoming[EDGE_INPUT][node];
+    while (incoming !== undefined) {
+      const last = incoming.length - 2;
+      this.removeEdge(incoming[last], node, EDGE_INPUT, incoming[last + 1]);
+      incoming = this.incoming[EDGE_INPUT][node];
+    }
+  };
 
   // node로 들어오는 값 입력 간선 중 활성인 것을 label(입력 자리)의 비트로 정한다. 표시는 활성 간선으로만 올라간다.
   // 간선마다 두지 않고 끝점에 두는 이유는 바꾸는 비용이다. 공유 cond가 뒤집혀 1000행의 삼항이 갈래를 바꿀 때, 간선마다
@@ -168,7 +195,7 @@ export class RuntimeGraph implements TInputReader {
   // 남지 않는다.
   private recount = (node: number): void => {
     this.stale[node] = false;
-    this.values[node] = this.nodeEvaluator.evaluateNode(node, this);
+    this.values[node] = this.exprs.evaluateNode(node, this);
   };
 
   // 입력은 셋 이하가 대부분이라 값 입력 incoming을 훑어 자리를 찾는다.

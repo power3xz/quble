@@ -13,7 +13,7 @@ import { exprPoolOf } from "./test-helpers/expr-pool.ts";
 const load = (slot: number) => [EXPR_LOAD_VAR, slot, 0];
 const ADD = new Uint8Array([...load(0), ...load(1), EXPR_ADD]);
 
-// 식 인스턴스를 만들어 가지가 든 것처럼 retainByBranch하고, 처음 센 값을 결과 leaf에 넣고 입력에 파생 구독을 건다.
+// 식 인스턴스를 만들어 가지가 든 것처럼 observer를 더하고, 처음 센 값을 결과 leaf에 넣고 입력에 파생 구독을 건다.
 const build = (
   pool: ReturnType<typeof exprPoolOf>,
   store: ReturnType<typeof createLeafStoreSubject>,
@@ -22,7 +22,7 @@ const build = (
   resultLeaf: number,
 ) => {
   const exprInstanceIndex = pool.create(globalExprIndex, pairs, 0);
-  pool.retainByBranch(exprInstanceIndex);
+  pool.graph.addObserver(exprInstanceIndex);
   store.write(resultLeaf, pool.evaluate(exprInstanceIndex));
   pool.bindResultLeaf(exprInstanceIndex, resultLeaf);
   pool.subscribeInputs(exprInstanceIndex);

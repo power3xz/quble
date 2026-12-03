@@ -10,7 +10,7 @@ import { type ExprEvaluator, NO_INPUT_VALUES, SKIP_NOTHING } from "./expr-eval.t
 import { buildSkipPastOpsOfTriggers, type TExprSkipTable } from "./expr-skip-table.ts";
 import type { LeafStoreSubject } from "./leaf-store.ts";
 import { Pool } from "./pool-allocator.ts";
-import { EDGE_INPUT, RuntimeGraph, type TInputReader, type TNodeEvaluator } from "./runtime-graph.ts";
+import { EDGE_INPUT, RuntimeGraph, type TInputReader } from "./runtime-graph.ts";
 import type { TScope } from "./scope.ts";
 import { ancestorScopeUid, type TScopeParentPool } from "./scope-uid.ts";
 
@@ -65,7 +65,7 @@ const uniqueLeavesOf = (reads: readonly number[]): number[] => {
 // 들어오면 Set으로 바꾼다.
 type TDeriveSlot = number | Set<number> | undefined;
 
-export class ExprInstancePool implements TNodeEvaluator {
+export class ExprInstancePool {
   pool: Pool<TExprInstance> = new Pool();
   evaluator: ExprEvaluator;
   store: LeafStoreSubject;
@@ -106,7 +106,8 @@ export class ExprInstancePool implements TNodeEvaluator {
     store.setDeriveStage(this.flush);
   }
 
-  // 식 인스턴스를 만든다. 아직 가지도 식도 붙들지 않았다 - 붙드는 쪽이 retainByBranch나 retainByExpr를 호출한다. 식은
+  // 식 인스턴스를 만든다. 아직 가지도 식도 붙들지 않았다 - 붙드는 쪽이 graph.addObserver나 값 입력 간선의
+  // graph.addEdge를 호출한다. 식은
   // 아직 세지 않았으며 구독도 걸지 않는다 - evaluate가 세고, subscribeInputs가 건다.
   //
   // cache는 건너뛸 부분식이 생길 수 있거나(mightSkip) READ_LEAF가 있는(hasIndexAccess) 계산 식만 둔다. READ_LEAF가
@@ -206,7 +207,7 @@ export class ExprInstancePool implements TNodeEvaluator {
     recountExprInstanceIndices.length = 0;
   };
 
-  // 그래프가 낡은 식 인스턴스를 다시 셀 때 호출한다(TNodeEvaluator). 다시 센 값을 돌려주고, 값이 바뀌었으면 결과
+  // 그래프가 낡은 식 인스턴스를 다시 셀 때 호출한다. 다시 센 값을 돌려주고, 값이 바뀌었으면 결과
   // leaf에 write하고 changedResultLeaves에 더한다. 낡음 표시 지우기와 노드 값 기록은 그래프가 한다.
   evaluateNode = (exprInstanceIndex: number, inputs: TInputReader): unknown => {
     const previous = this.graph.valueOf(exprInstanceIndex);
@@ -353,7 +354,7 @@ export class ExprInstancePool implements TNodeEvaluator {
     try {
       return this.evaluate(exprInstanceIndex);
     } catch (error) {
-      this.freeIfUnheld(exprInstanceIndex);
+      this.graph.freeIfUnheld(exprInstanceIndex);
       throw error;
     }
   };
@@ -480,7 +481,7 @@ export class ExprInstancePool implements TNodeEvaluator {
   // 식 인스턴스(소비자)가 입력 식(inputGlobalExprIndex)의 인스턴스를 연결한다. 입력 인스턴스는 입력 식의 level 깊이
   // scope에 있고, 그 scope는 소비자 scope에서 부모를 (소비자 level - 입력 level)번 올라가 얻는다. 그 (식, scope)로
   // 공유 중이면 요청해(쉬는 동안 표시가 남았으면 센다) 재사용하고, 없으면 만들어 세고 공유 맵에 올리고 구독을 건다.
-  // 어느 쪽이든 retainByExpr로 붙든다.
+  // 어느 쪽이든 값 입력 간선을 걸어 붙든다.
   //   @for (row of rows) { ${ok ? price * 2 : row.x} }에서 행의 삼항(level 1)이 price * 2(level 0)를 연결하면
   //   행 scope에서 한 번 올라간 root scope의 인스턴스 하나를 모든 행이 함께 쓴다.
   private linkInputInstance = (
@@ -503,7 +504,7 @@ export class ExprInstancePool implements TNodeEvaluator {
     } else {
       this.graph.request(input);
     }
-    this.retainByExpr(input, exprInstanceIndex, inputPosition);
+    this.graph.addEdge(input, exprInstanceIndex, EDGE_INPUT, inputPosition);
     return input;
   };
 
@@ -549,7 +550,7 @@ export class ExprInstancePool implements TNodeEvaluator {
   findShared = (globalExprIndex: number, scopeUid: number): number =>
     this.shared[globalExprIndex]?.get(scopeUid) ?? NOT_SHARED;
 
-  // 식 인스턴스를 자기 (globalExprIndex, scopeUid)로 공유 맵에 올린다. 인스턴스를 반납할 때 freeIfUnheld가 지운다.
+  // 식 인스턴스를 자기 (globalExprIndex, scopeUid)로 공유 맵에 올린다. 인스턴스를 반납할 때 free가 지운다.
   markShared = (exprInstanceIndex: number): void => {
     const { globalExprIndex, scopeUid } = this.pool.entries[exprInstanceIndex];
     const byScopeUid = this.shared[globalExprIndex] ?? new Map<number, number>();
@@ -561,40 +562,9 @@ export class ExprInstancePool implements TNodeEvaluator {
   // 결과 leaf를 구독하려고 읽는다.
   resultLeafOf = (exprInstanceIndex: number): number | undefined => this.pool.entries[exprInstanceIndex].resultLeaf;
 
-  // 가지를 식 인스턴스의 observer로 더한다.
-  retainByBranch = (exprInstanceIndex: number): void => {
-    this.graph.addObserver(exprInstanceIndex);
-  };
-
-  // observer를 하나 빼고, 식도 읽지 않으면 반납한다(freeIfUnheld).
-  releaseByBranch = (exprInstanceIndex: number): void => {
-    this.graph.removeObserver(exprInstanceIndex);
-    this.freeIfUnheld(exprInstanceIndex);
-  };
-
-  // 식 인스턴스(exprInstanceIndex)의 값을 다른 식 인스턴스(outputExprInstanceIndex)가 입력 자리(inputPosition)로
-  // 읽는 값 입력 간선을 건다.
-  retainByExpr = (exprInstanceIndex: number, outputExprInstanceIndex: number, inputPosition: number): void => {
-    this.graph.addEdge(exprInstanceIndex, outputExprInstanceIndex, EDGE_INPUT, inputPosition);
-  };
-
-  // retainByExpr로 건 간선 하나를 지우고, 가지도 들지 않으면 반납한다(freeIfUnheld).
-  releaseByExpr = (exprInstanceIndex: number, outputExprInstanceIndex: number, inputPosition: number): void => {
-    this.graph.removeEdge(exprInstanceIndex, outputExprInstanceIndex, EDGE_INPUT, inputPosition);
-    this.freeIfUnheld(exprInstanceIndex);
-  };
-
-  // 가지도 식도 붙들지 않으면 파생 구독을 풀고 공유 키, 결과 leaf, 풀 번호를 반납한다. 연결한 입력 식의 인스턴스는
-  // releaseByExpr로 놓아, 그 인스턴스를 읽는 다른 식도 없으면 함께 반납된다. 입력을 연결하던 중 throw한 인스턴스도
-  // 그때까지 건 간선이 그래프에 있어 여기서 놓인다.
-  private freeIfUnheld = (exprInstanceIndex: number): void => {
+  // 그래프가 노드를 반납할 때(freeIfUnheld) 호출한다. 파생 구독을 풀고 공유 키, 결과 leaf, 풀 번호를 반납한다.
+  free = (exprInstanceIndex: number): void => {
     const instance = this.pool.entries[exprInstanceIndex];
-    if (
-      this.graph.observerCountOf(exprInstanceIndex) > 0 ||
-      this.graph.outgoingOf(exprInstanceIndex, EDGE_INPUT) !== undefined
-    ) {
-      return;
-    }
     this.unsubscribeInputs(exprInstanceIndex);
     // 맵의 그 키가 이 인스턴스를 가리킬 때만 지운다. 같은 식을 @for 안(공유)과 밖(공유 안 함)에서 쓰면 두 인스턴스의
     // (globalExprIndex, scopeUid)가 같아, 키만 보고 지우면 공유하지 않은 쪽을 반납할 때 공유한 쪽의 항목이 빠진다.
@@ -605,22 +575,10 @@ export class ExprInstancePool implements TNodeEvaluator {
     if (instance.resultLeaf !== undefined) {
       this.store.free(instance.resultLeaf, 1);
     }
-    // 쉬는 동안 낡음 표시가 남은 채 반납될 수 있고, 삼항은 활성 간선을 좁혀 두었다. 번호를 재사용한 새 인스턴스가
-    // 물려받지 않게 둘 다 되돌린다. 노드 값도 지워 반납한 값을 붙들지 않는다.
-    this.graph.clearStale(exprInstanceIndex);
-    this.graph.resetActiveEdges(exprInstanceIndex);
-    this.graph.setValue(exprInstanceIndex, undefined);
     this.pool.release(exprInstanceIndex);
-    // releaseByExpr가 이 목록에서 간선을 하나씩 빼므로, 지울 때마다 목록을 다시 읽어 끝 간선부터 놓는다.
-    let incoming = this.graph.incomingOf(exprInstanceIndex, EDGE_INPUT);
-    while (incoming !== undefined) {
-      const last = incoming.length - 2;
-      this.releaseByExpr(incoming[last], exprInstanceIndex, incoming[last + 1]);
-      incoming = this.graph.incomingOf(exprInstanceIndex, EDGE_INPUT);
-    }
   };
 
-  // 입력 leaf마다 파생 구독을 건다. evaluate가 readLeaves를 채운 뒤 한 번 부르고, 구독은 인스턴스를 반납할 때(freeIfUnheld)
+  // 입력 leaf마다 파생 구독을 건다. evaluate가 readLeaves를 채운 뒤 한 번 부르고, 구독은 인스턴스를 반납할 때(free)
   // 풀 때까지 둔다. 가지가 떼어져 쉬는 동안에도 구독이 남아 push가 바뀐 trigger를 pendingTriggerMask에 모은다.
   subscribeInputs = (exprInstanceIndex: number): void => {
     const instance = this.pool.entries[exprInstanceIndex];

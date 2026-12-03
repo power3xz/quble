@@ -25,11 +25,11 @@ const setup = (leaves: unknown[]) => {
   const store = createLeafStoreSubject(leaves);
   const exprBytes = [new Uint8Array(load(0)), new Uint8Array([...load(0), EXPR_LOAD_SMALL_INT, 10, EXPR_MUL])];
   const exprs = exprPoolOf(store, exprBytes);
-  // 식 인스턴스를 만들어 가지 하나가 든 것처럼 retainByBranch하고, 결과 leaf를 잡고 입력 leaf를 구독한다. 식 인스턴스
+  // 식 인스턴스를 만들어 가지 하나가 든 것처럼 observer를 더하고, 결과 leaf를 잡고 입력 leaf를 구독한다. 식 인스턴스
   // 번호와 결과 leaf를 돌려준다.
   const make = (globalExprIndex: number, inputLeaf: number) => {
     const exprInstanceIndex = exprs.create(globalExprIndex, [STORE, inputLeaf], SCOPE_UID);
-    exprs.retainByBranch(exprInstanceIndex);
+    exprs.graph.addObserver(exprInstanceIndex);
     const value = exprs.evaluate(exprInstanceIndex);
     const resultLeaf = store.alloc([value]);
     exprs.bindResultLeaf(exprInstanceIndex, resultLeaf);
@@ -114,7 +114,7 @@ test("고르기 간선과 묶음 간선이 함께 들어오면 묶음 간선만 
   const cond = make(COND_EXPR, COND_LEAF);
   const rowCount = make(COND_EXPR, ROW_COUNT_LEAF);
   const sharedBody = make(TIMES_TEN_EXPR, VALUE_LEAF);
-  exprs.retainByBranch(sharedBody.exprInstanceIndex);
+  exprs.graph.addObserver(sharedBody.exprInstanceIndex);
   exprs.graph.addEdge(cond.exprInstanceIndex, sharedBody.exprInstanceIndex, EDGE_CHOOSE, LABEL_THEN);
   exprs.graph.addEdge(rowCount.exprInstanceIndex, sharedBody.exprInstanceIndex, EDGE_GROUP, 0);
 
@@ -218,7 +218,7 @@ test("고르기 간선이 둘이면 그중 하나만 맞아도 끝점을 평가�
   const sharedBody = make(TIMES_TEN_EXPR, VALUE_LEAF);
   // firstCond 아래 가지와 secondCond 아래 가지가 sharedBody를 함께 가진다. 가지마다 observer 하나와 간선
   // 하나다.
-  exprs.retainByBranch(sharedBody.exprInstanceIndex);
+  exprs.graph.addObserver(sharedBody.exprInstanceIndex);
   exprs.graph.addEdge(firstCond.exprInstanceIndex, sharedBody.exprInstanceIndex, EDGE_CHOOSE, LABEL_THEN);
   exprs.graph.addEdge(secondCond.exprInstanceIndex, sharedBody.exprInstanceIndex, EDGE_CHOOSE, LABEL_THEN);
 
@@ -237,7 +237,7 @@ test("조건 없는 가지가 함께 가진 식 인스턴스는 고르기 간선
   const { store, exprs, make } = setup([true, 1]);
   const cond = make(COND_EXPR, COND_LEAF);
   const sharedBody = make(TIMES_TEN_EXPR, VALUE_LEAF);
-  exprs.retainByBranch(sharedBody.exprInstanceIndex);
+  exprs.graph.addObserver(sharedBody.exprInstanceIndex);
   exprs.graph.addEdge(cond.exprInstanceIndex, sharedBody.exprInstanceIndex, EDGE_CHOOSE, LABEL_THEN);
 
   store.batch(() => {
@@ -254,7 +254,7 @@ test("조건 없는 가지가 식 인스턴스를 놓으면 그다음부터는 �
   const { store, exprs, make } = setup([true, 1]);
   const cond = make(COND_EXPR, COND_LEAF);
   const sharedBody = make(TIMES_TEN_EXPR, VALUE_LEAF);
-  exprs.retainByBranch(sharedBody.exprInstanceIndex);
+  exprs.graph.addObserver(sharedBody.exprInstanceIndex);
   exprs.graph.addEdge(cond.exprInstanceIndex, sharedBody.exprInstanceIndex, EDGE_CHOOSE, LABEL_THEN);
   store.batch(() => {
     store.set(COND_LEAF, false);
@@ -262,7 +262,7 @@ test("조건 없는 가지가 식 인스턴스를 놓으면 그다음부터는 �
   });
   assert.equal(store.get(sharedBody.resultLeaf), 20, "조건 없는 가지가 있어 평가한다");
 
-  exprs.releaseByBranch(sharedBody.exprInstanceIndex);
+  exprs.graph.removeObserver(sharedBody.exprInstanceIndex);
   store.set(VALUE_LEAF, 3);
 
   assert.equal(store.get(sharedBody.resultLeaf), 20, "남은 가지는 @if 가지뿐이고 cond가 false라 평가하지 않는다");

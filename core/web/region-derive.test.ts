@@ -46,7 +46,7 @@ const setup = () => {
   const region = regionPool.entries[regionIndex];
   document.createElement("div").append(region.anchor);
   const cond = exprs.create(1, [STORE, 0], SCOPE_UID);
-  exprs.retainByBranch(cond);
+  exprs.graph.addObserver(cond);
   exprs.evaluate(cond);
   exprs.bindResultLeaf(cond, 3);
   exprs.subscribeInputs(cond);
@@ -55,7 +55,7 @@ const setup = () => {
   thenBranch.edgeStartNode = cond;
   thenBranch.edgeLabel = LABEL_THEN;
   const exprInstanceIndex = exprs.create(0, [STORE, 1], SCOPE_UID);
-  exprs.retainByBranch(exprInstanceIndex);
+  exprs.graph.addObserver(exprInstanceIndex);
   exprs.evaluate(exprInstanceIndex);
   exprs.bindResultLeaf(exprInstanceIndex, 2);
   exprs.subscribeInputs(exprInstanceIndex);
@@ -117,7 +117,7 @@ test("가지를 지우면 가지가 든 식 인스턴스의 결과 leaf를 반�
   const branchIndex = appendBranchOfForRegion(regionPool, branchPool, regionIndex);
   // 식 인스턴스 하나가 입력 leaf 둘(0, 1)을 읽고 결과 leaf는 2다.
   const exprInstanceIndex = exprs.create(0, [STORE, 0, STORE, 1], SCOPE_UID);
-  exprs.retainByBranch(exprInstanceIndex);
+  exprs.graph.addObserver(exprInstanceIndex);
   exprs.evaluate(exprInstanceIndex);
   exprs.bindResultLeaf(exprInstanceIndex, 2);
   addExprInstanceToBranch(branchPool.entries[branchIndex], exprInstanceIndex);

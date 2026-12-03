@@ -38,12 +38,12 @@ const SCOPE_UID = 0;
 const poolOf = (store: ReturnType<typeof createLeafStoreSubject>, exprBytes: Uint8Array[]) =>
   exprPoolOf(store, exprBytes);
 
-// 식 인스턴스를 만들어 가지 하나가 든 것처럼 retainByBranch하고, 처음 센 뒤 결과 leaf에 그 값을 넣고 연결한다(VM의
+// 식 인스턴스를 만들어 가지 하나가 든 것처럼 observer를 더하고, 처음 센 뒤 결과 leaf에 그 값을 넣고 연결한다(VM의
 // addExprInstance, allocResultLeaf와 같다). 구독은 걸지 않은 상태다.
 const build = (fixture: ReturnType<typeof sum>) => {
   const pool = poolOf(fixture.store, [fixture.expr, new Uint8Array(load(0))]);
   const exprInstanceIndex = pool.create(0, fixture.pairs, SCOPE_UID);
-  pool.retainByBranch(exprInstanceIndex);
+  pool.graph.addObserver(exprInstanceIndex);
   const value = pool.evaluate(exprInstanceIndex);
   fixture.store.write(fixture.resultLeafIndex, value);
   pool.bindResultLeaf(exprInstanceIndex, fixture.resultLeafIndex);
@@ -60,7 +60,7 @@ const rest = (
 ): (() => void) => {
   const condLeaf = store.alloc([false]);
   const cond = pool.create(COND_EXPR, [STORE, condLeaf], SCOPE_UID);
-  pool.retainByBranch(cond);
+  pool.graph.addObserver(cond);
   pool.evaluate(cond);
   pool.subscribeInputs(cond);
   pool.graph.addEdge(cond, exprInstanceIndex, EDGE_CHOOSE, LABEL_THEN);
@@ -206,13 +206,13 @@ test("recountPending은 쉬는 동안 바뀐 입력으로 세어 결과 leaf에 
 
 test("release는 observer 수가 0이 될 때 결과 leaf와 풀 번호를 반납한다", () => {
   const { pool, exprInstanceIndex, store } = build(sum());
-  pool.retainByBranch(exprInstanceIndex);
+  pool.graph.addObserver(exprInstanceIndex);
 
-  pool.releaseByBranch(exprInstanceIndex);
+  pool.graph.removeObserver(exprInstanceIndex);
   assert.equal(pool.graph.observerCountOf(exprInstanceIndex), 1, "하나 남았으니 살아 있다");
   assert.deepEqual(pool.pool.free, []);
 
-  pool.releaseByBranch(exprInstanceIndex);
+  pool.graph.removeObserver(exprInstanceIndex);
   assert.deepEqual(pool.pool.free, [exprInstanceIndex], "풀 번호가 반납된다");
   assert.equal(store.alloc([9]), 2, "결과 leaf가 반납되어 다시 쓰인다");
 });
@@ -220,7 +220,7 @@ test("release는 observer 수가 0이 될 때 결과 leaf와 풀 번호를 반�
 test("낡음 표시가 남은 채 반납한 번호를 새 인스턴스가 재사용해도 표시를 물려받지 않는다", () => {
   const { pool, exprInstanceIndex, pairs } = build(sum());
   pool.graph.markStale(exprInstanceIndex);
-  pool.releaseByBranch(exprInstanceIndex);
+  pool.graph.removeObserver(exprInstanceIndex);
 
   const reused = pool.create(0, pairs, SCOPE_UID);
 
@@ -231,7 +231,7 @@ test("낡음 표시가 남은 채 반납한 번호를 새 인스턴스가 재사
 test("반납한 번호를 새 인스턴스가 재사용해도 옛 값을 물려받지 않는다", () => {
   const { pool, exprInstanceIndex, pairs } = build(sum());
   assert.equal(pool.graph.valueOf(exprInstanceIndex), 3, "센 값이 노드 값이다");
-  pool.releaseByBranch(exprInstanceIndex);
+  pool.graph.removeObserver(exprInstanceIndex);
 
   const reused = pool.create(0, pairs, SCOPE_UID);
 
@@ -247,7 +247,7 @@ test("활성 간선을 좁힌 채 반납한 번호를 새 인스턴스가 재사
   const { pool, exprInstanceIndex, pairs } = build(sum());
   pool.graph.setActiveEdges(exprInstanceIndex, (1 << COND_POSITION) | (1 << ELSE_POSITION));
   assert.equal(pool.graph.isEdgeActive(exprInstanceIndex, THEN_POSITION), false);
-  pool.releaseByBranch(exprInstanceIndex);
+  pool.graph.removeObserver(exprInstanceIndex);
 
   const reused = pool.create(0, pairs, SCOPE_UID);
 
@@ -259,7 +259,7 @@ test("구독을 건 채로 release해도 구독이 풀려 반납된 결과 leaf�
   const { pool, exprInstanceIndex, store } = build(sum());
   pool.subscribeInputs(exprInstanceIndex);
 
-  pool.releaseByBranch(exprInstanceIndex);
+  pool.graph.removeObserver(exprInstanceIndex);
   const reused = store.alloc([99]);
   assert.equal(reused, 2);
   store.set(0, 10);
@@ -270,9 +270,9 @@ test("구독을 건 채로 release해도 구독이 풀려 반납된 결과 leaf�
 test("가지가 놓아도 식이 읽고 있으면 반납하지 않는다", () => {
   const { pool, exprInstanceIndex, pairs } = build(sum());
   const output = pool.create(0, pairs, SCOPE_UID);
-  pool.retainByExpr(exprInstanceIndex, output, 0);
+  pool.graph.addEdge(exprInstanceIndex, output, EDGE_INPUT, 0);
 
-  pool.releaseByBranch(exprInstanceIndex);
+  pool.graph.removeObserver(exprInstanceIndex);
 
   assert.deepEqual(pool.pool.free, []);
 });
@@ -280,9 +280,9 @@ test("가지가 놓아도 식이 읽고 있으면 반납하지 않는다", () =>
 test("식이 놓아도 가지가 들고 있으면 반납하지 않는다", () => {
   const { pool, exprInstanceIndex, pairs } = build(sum());
   const output = pool.create(0, pairs, SCOPE_UID);
-  pool.retainByExpr(exprInstanceIndex, output, 0);
+  pool.graph.addEdge(exprInstanceIndex, output, EDGE_INPUT, 0);
 
-  pool.releaseByExpr(exprInstanceIndex, output, 0);
+  pool.graph.removeEdge(exprInstanceIndex, output, EDGE_INPUT, 0);
 
   assert.deepEqual(pool.pool.free, []);
 });
@@ -290,10 +290,10 @@ test("식이 놓아도 가지가 들고 있으면 반납하지 않는다", () =>
 test("가지와 식이 모두 놓으면 결과 leaf와 풀 번호를 반납한다", () => {
   const { pool, exprInstanceIndex, store, pairs } = build(sum());
   const output = pool.create(0, pairs, SCOPE_UID);
-  pool.retainByExpr(exprInstanceIndex, output, 0);
+  pool.graph.addEdge(exprInstanceIndex, output, EDGE_INPUT, 0);
 
-  pool.releaseByBranch(exprInstanceIndex);
-  pool.releaseByExpr(exprInstanceIndex, output, 0);
+  pool.graph.removeObserver(exprInstanceIndex);
+  pool.graph.removeEdge(exprInstanceIndex, output, EDGE_INPUT, 0);
 
   assert.deepEqual(pool.pool.free, [exprInstanceIndex]);
   assert.equal(store.alloc([9]), 2, "결과 leaf가 반납되어 다시 쓰인다");
@@ -306,8 +306,8 @@ const buildTwo = () => {
   const pool = poolOf(fixture.store, [fixture.expr, fixture.expr]);
   const first = pool.create(0, fixture.pairs, 7);
   const second = pool.create(0, fixture.pairs, 8);
-  pool.retainByBranch(first);
-  pool.retainByBranch(second);
+  pool.graph.addObserver(first);
+  pool.graph.addObserver(second);
   return { pool, first, second, fixture };
 };
 
@@ -328,19 +328,19 @@ test("markShared는 인스턴스의 (globalExprIndex, scopeUid)로 올리고 그
 test("공유한 식 인스턴스는 참조 수가 0이 될 때 공유 맵에서 빠진다", () => {
   const { pool, first } = buildTwo();
   pool.markShared(first);
-  pool.retainByBranch(first);
+  pool.graph.addObserver(first);
 
-  pool.releaseByBranch(first);
+  pool.graph.removeObserver(first);
   assert.equal(pool.findShared(0, 7), first, "참조가 하나 남았으니 계속 찾아진다");
 
-  pool.releaseByBranch(first);
+  pool.graph.removeObserver(first);
   assert.equal(pool.findShared(0, 7), NOT_SHARED);
 });
 
 test("반납한 풀 번호를 새 식 인스턴스가 다시 써도 옛 키로 찾아지지 않는다", () => {
   const { pool, first, fixture } = buildTwo();
   pool.markShared(first);
-  pool.releaseByBranch(first);
+  pool.graph.removeObserver(first);
 
   const reused = pool.create(0, fixture.pairs, 7);
 
@@ -353,7 +353,7 @@ test("공유한 식 인스턴스 하나를 반납해도 다른 키의 식 인스
   pool.markShared(first);
   pool.markShared(second);
 
-  pool.releaseByBranch(first);
+  pool.graph.removeObserver(first);
 
   assert.equal(pool.findShared(0, 7), NOT_SHARED);
   assert.equal(pool.findShared(0, 8), second);
@@ -364,9 +364,9 @@ test("공유 맵 키가 같아도 공유하지 않은 인스턴스를 반납하�
   const { pool, first, fixture } = buildTwo();
   pool.markShared(first);
   const unshared = pool.create(0, fixture.pairs, 7);
-  pool.retainByBranch(unshared);
+  pool.graph.addObserver(unshared);
 
-  pool.releaseByBranch(unshared);
+  pool.graph.removeObserver(unshared);
 
   assert.equal(pool.findShared(0, 7), first);
 });
@@ -439,7 +439,7 @@ const buildTwoSubscribed = () => {
   const pairs = [STORE, 0, STORE, 1];
   const instances = [2, 3].map((resultLeafIndex) => {
     const exprInstanceIndex = pool.create(0, pairs, SCOPE_UID);
-    pool.retainByBranch(exprInstanceIndex);
+    pool.graph.addObserver(exprInstanceIndex);
     store.write(resultLeafIndex, pool.evaluate(exprInstanceIndex));
     pool.bindResultLeaf(exprInstanceIndex, resultLeafIndex);
     pool.subscribeInputs(exprInstanceIndex);
@@ -450,7 +450,7 @@ const buildTwoSubscribed = () => {
 
 test("같은 leaf를 읽는 인스턴스 둘 중 하나를 release하면 나머지만 센다", () => {
   const { store, pool, first } = buildTwoSubscribed();
-  pool.releaseByBranch(first);
+  pool.graph.removeObserver(first);
   const { runExpr } = pool.evaluator;
   let runs = 0;
   pool.evaluator.runExpr = (...args) => {
