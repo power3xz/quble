@@ -335,6 +335,60 @@ test("반납한 노드는 낡음 표시, 노드 값, 활성 간선 설정을 물
   assert.equal(graph.isEdgeActive(0, 1), true);
 });
 
+test("leaf 간선을 목록으로 걸면 자리 순서로 들고, 같은 leaf를 여러 자리에서 읽어도 읽는 노드에 한 번 든다", () => {
+  const graph = new RuntimeGraph(UNUSED_EVALUATOR);
+
+  graph.setLeafEdges(0, [5, 6, 5, -1]);
+
+  assert.deepEqual(graph.leafEdgesOf(0), [5, 6, 5, -1]);
+  assert.equal(graph.leafReadersOf(5), 0);
+  assert.equal(graph.leafReadersOf(6), 0);
+});
+
+test("leaf 간선을 읽는 노드가 둘이면 Set으로 든다", () => {
+  const graph = new RuntimeGraph(UNUSED_EVALUATOR);
+
+  graph.setLeafEdges(0, [5]);
+  graph.setLeafEdges(1, [5]);
+
+  assert.deepEqual(graph.leafReadersOf(5), new Set([0, 1]));
+});
+
+test("자리 하나의 leaf를 바꾸면 옛 leaf는 다른 자리도 읽지 않을 때만 읽는 노드에서 빠진다", () => {
+  const graph = new RuntimeGraph(UNUSED_EVALUATOR);
+  graph.setLeafEdges(0, [5, 6, 5]);
+
+  graph.setLeafEdge(0, 0, 7);
+  assert.equal(graph.leafReadersOf(5), 0, "자리 2가 아직 5를 읽는다");
+  graph.setLeafEdge(0, 2, -1);
+
+  assert.deepEqual(graph.leafEdgesOf(0), [7, 6, -1]);
+  assert.equal(graph.leafReadersOf(5), undefined);
+  assert.equal(graph.leafReadersOf(7), 0);
+});
+
+test("목록 끝 다음 자리에 leaf를 걸면 자리가 늘어난다", () => {
+  const graph = new RuntimeGraph(UNUSED_EVALUATOR);
+  graph.setLeafEdges(0, [5]);
+
+  graph.setLeafEdge(0, 1, 6);
+
+  assert.deepEqual(graph.leafEdgesOf(0), [5, 6]);
+  assert.equal(graph.leafReadersOf(6), 0);
+});
+
+test("노드를 반납하면 leaf 간선도 지운다", () => {
+  const { graph } = freeingGraph();
+  graph.addObserver(0);
+  graph.setLeafEdges(0, [5, 6]);
+
+  graph.removeObserver(0);
+
+  assert.equal(graph.leafEdgesOf(0), undefined);
+  assert.equal(graph.leafReadersOf(5), undefined);
+  assert.equal(graph.leafReadersOf(6), undefined);
+});
+
 test("clear하면 observer 수도 0이 된다", () => {
   const graph = new RuntimeGraph(UNUSED_EVALUATOR);
   graph.addObserver(1);

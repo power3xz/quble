@@ -47,6 +47,13 @@ export class RuntimeGraph implements TInputReader {
   // 노드 번호로 인덱싱한다. 노드의 값을 그래프 밖으로 꺼내 쓰는 쪽(observer) 수다. 지금 observer는 식 인스턴스를 든
   // 가지(DOM)다. 한 번도 더하지 않은 노드는 undefined다.
   private observerCounts: number[] = [];
+  // leaf 간선. 시작점은 그래프 노드가 아니라 store의 leafIndex다. leafIncoming[node]은 자리 순서의 leafIndex이고 -1인
+  // 자리는 간선이 없다. 한 번도 설정하지 않은 노드는 undefined다. leafOutgoing[leafIndex]은 그 leaf를 읽는 노드다 -
+  // 읽는 노드가 하나뿐인 leaf가 대부분이라 하나면 번호 그대로, 둘째가 들어오면 Set으로 바꾼다. 한 노드가 같은 leaf를
+  // 여러 자리에서 읽어도 한 번만 든다.
+  //   (a + b) * a 에서 trigger 자리가 [a, b, a]면 leafIncoming[node] = [a, b, a], leafOutgoing[a] = node
+  private leafIncoming: Array<number[] | undefined> = [];
+  private leafOutgoing: Array<number | Set<number> | undefined> = [];
   // 노드가 가리키는 식 인스턴스. 그래프는 낡은 노드를 다시 셀 때 evaluateNode를 호출해 돌려받은 값을 노드 값에 기록하고,
   // 노드를 반납할 때 free를 호출한다.
   private exprs: Pick<ExprInstancePool, "evaluateNode" | "free">;
@@ -67,6 +74,60 @@ export class RuntimeGraph implements TInputReader {
     removeFromList(this.outgoing[kind], startNode, endNode, label);
     if (kind === EDGE_INPUT) {
       this.freeIfUnheld(startNode);
+    }
+  };
+
+  // leaf 간선이 아직 없는 node에 자리 순서의 leafIndex 목록으로 간선을 건다. 목록은 복사하지 않고 그래프가 가진다.
+  setLeafEdges = (node: number, leaves: number[]): void => {
+    this.leafIncoming[node] = leaves;
+    for (const leafIndex of leaves) {
+      if (leafIndex >= 0) {
+        this.addLeafReader(leafIndex, node);
+      }
+    }
+  };
+
+  // node의 자리 position의 leaf를 leafIndex로 바꾼다. 목록 끝 다음 자리면 더하고, -1이면 지운다. 옛 leaf는 node의 다른
+  // 자리도 읽지 않을 때만 읽는 노드에서 뺀다.
+  //   rows[pivot].price 에서 pivot이 0 -> 1이면 그 trigger 자리의 leaf가 40에서 43이 되어 40에서 빼고 43에 더한다.
+  setLeafEdge = (node: number, position: number, leafIndex: number): void => {
+    const leaves = this.leafIncoming[node] as number[];
+    const previous = position < leaves.length ? leaves[position] : -1;
+    if (previous === leafIndex) {
+      return;
+    }
+    leaves[position] = leafIndex;
+    if (previous >= 0 && !leaves.includes(previous)) {
+      this.removeLeafReader(previous, node);
+    }
+    if (leafIndex >= 0) {
+      this.addLeafReader(leafIndex, node);
+    }
+  };
+
+  leafEdgesOf = (node: number): readonly number[] | undefined => this.leafIncoming[node];
+
+  leafReadersOf = (leafIndex: number): number | Set<number> | undefined => this.leafOutgoing[leafIndex];
+
+  private addLeafReader = (leafIndex: number, node: number): void => {
+    const current = this.leafOutgoing[leafIndex];
+    if (current === undefined) {
+      this.leafOutgoing[leafIndex] = node;
+    } else if (typeof current === "number") {
+      if (current !== node) {
+        this.leafOutgoing[leafIndex] = new Set([current, node]);
+      }
+    } else {
+      current.add(node);
+    }
+  };
+
+  private removeLeafReader = (leafIndex: number, node: number): void => {
+    const current = this.leafOutgoing[leafIndex];
+    if (current === node) {
+      this.leafOutgoing[leafIndex] = undefined;
+    } else if (current !== undefined && typeof current !== "number") {
+      current.delete(node);
     }
   };
 
@@ -108,8 +169,8 @@ export class RuntimeGraph implements TInputReader {
 
   observerCountOf = (node: number): number => this.observerCounts[node] ?? 0;
 
-  // observer도 값 입력으로 읽는 노드도 없으면 노드를 반납한다. 낡음 표시, 활성 간선, 노드 값을 지우고 식 인스턴스를
-  // 반납한 뒤(free), 들어오는 값 입력 간선을 놓는다. 그 시작점도 읽는 쪽이 없으면 removeEdge가 함께 반납한다. 입력을
+  // observer도 값 입력으로 읽는 노드도 없으면 노드를 반납한다. 낡음 표시, 활성 간선, 노드 값, leaf 간선을 지우고 식
+  // 인스턴스를 반납한 뒤(free), 들어오는 값 입력 간선을 놓는다. 그 시작점도 읽는 쪽이 없으면 removeEdge가 함께 반납한다. 입력을
   // 연결하던 중 throw한 노드도 그때까지 건 간선이 있어 여기서 놓인다.
   //
   // 쉬는 동안 낡음 표시가 남은 채 반납될 수 있고, 삼항은 활성 간선을 좁혀 두었다. 번호를 재사용한 새 노드가 물려받지
@@ -121,6 +182,15 @@ export class RuntimeGraph implements TInputReader {
     this.clearStale(node);
     this.resetActiveEdges(node);
     this.setValue(node, undefined);
+    const leaves = this.leafIncoming[node];
+    if (leaves !== undefined) {
+      for (const leafIndex of leaves) {
+        if (leafIndex >= 0) {
+          this.removeLeafReader(leafIndex, node);
+        }
+      }
+      this.leafIncoming[node] = undefined;
+    }
     this.exprs.free(node);
     // removeEdge가 이 목록에서 간선을 하나씩 빼므로, 지울 때마다 목록을 다시 읽어 끝 간선부터 놓는다.
     let incoming = this.incoming[EDGE_INPUT][node];
@@ -256,6 +326,8 @@ export class RuntimeGraph implements TInputReader {
     this.activeEdges.length = 0;
     this.values.length = 0;
     this.observerCounts.length = 0;
+    this.leafIncoming.length = 0;
+    this.leafOutgoing.length = 0;
   };
 }
 

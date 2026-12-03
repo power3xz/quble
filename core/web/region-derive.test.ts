@@ -94,13 +94,13 @@ test("처음 붙을 때는 식을 다시 세지 않는다", () => {
   assert.equal(store.get(2), 20);
 });
 
-test("떼어도 파생 구독은 남는다", () => {
+test("떼어도 leaf 간선은 남는다", () => {
   const { exprs, exprInstanceIndex, show, hide } = setup();
   show();
 
   hide();
 
-  assert.equal(exprs.deriveSubscribers[1], exprInstanceIndex);
+  assert.equal(exprs.graph.leafReadersOf(1), exprInstanceIndex);
 });
 
 test("가지를 지우면 가지가 든 식 인스턴스의 결과 leaf를 반납한다", () => {

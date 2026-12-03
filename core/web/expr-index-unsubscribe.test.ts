@@ -1,7 +1,7 @@
 // 인덱스 접근 식이 더 이상 읽지 않는 leaf의 구독을 실제로 푸는지.
 //
 // 화면으로는 가릴 수 없다 - 구독 함수는 자기가 읽지 않는 leafIndex로 호출되면 바로 끝나므로, 풀지 않고
-// 남겨도 화면은 같다. 그래서 표현식 층의 구독 표(deriveSubscribers)에서 leaf마다 구독이 걸려 있는지 본다.
+// 남겨도 화면은 같다. 그래서 그래프의 leaf 간선(leafReadersOf)에서 leaf마다 구독이 걸려 있는지 본다.
 // 식이 `${rows[cursor].title}` 하나뿐이라 걸려 있는 구독이 곧 이 식의 구독이다.
 
 import assert from "node:assert/strict";
@@ -30,7 +30,7 @@ const handlers: THandlers = {
   },
 };
 
-// subscribed(leafIndex)는 그 leaf에 파생 구독이 걸려 있는지 표현식 층의 구독 표에서 본다. text()는 `@if (show)`
+// subscribed(leafIndex)는 그 leaf에서 나가는 leaf 간선이 있는지 그래프에서 본다. text()는 `@if (show)`
 // 본문의 글이다.
 const instantiate = () => {
   const inst = compile(qubb)(0)(
@@ -39,7 +39,7 @@ const instantiate = () => {
   );
   const host = mount(inst);
   return {
-    subscribed: (leafIndex: number) => inst.deriveSubscribers[leafIndex] !== undefined,
+    subscribed: (leafIndex: number) => inst.runtimeGraph.leafReadersOf(leafIndex) !== undefined,
     set: (leafIndex: number, v: unknown) => inst.store.set(leafIndex, v),
     removeFirstRow: () => (host.querySelector(".remove-first-row") as HTMLButtonElement).click(),
     text: () => host.querySelector(".shown")?.textContent,

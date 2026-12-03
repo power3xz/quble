@@ -706,7 +706,6 @@ export class VM {
       arrayPool,
       exprInstances: exprInstancePool.pool,
       runtimeGraph: exprInstancePool.graph,
-      deriveSubscribers: exprInstancePool.deriveSubscribers,
       store,
       destroy,
       snapshot: snapshotOf(module, store, arrayPool),

@@ -30,7 +30,7 @@ const render = () => {
     liveExprInstances: () => inst.exprInstances.entries.length - inst.exprInstances.free.length,
     cachedExprInstances: () => inst.exprInstances.entries.filter((entry) => entry.cache !== null).length,
     subscriberCount: (leafIndex: number) => {
-      const slot = inst.deriveSubscribers[leafIndex];
+      const slot = inst.runtimeGraph.leafReadersOf(leafIndex);
       return slot === undefined ? 0 : typeof slot === "number" ? 1 : slot.size;
     },
     apply: (next: (ctx: TCtx) => void) => {

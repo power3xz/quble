@@ -84,7 +84,7 @@ test("create는 식을 세지 않고 낡음 표시만 켠다", () => {
 
   assert.equal(pool.graph.isStale(exprInstanceIndex), true);
   assert.equal(pool.valueOf(exprInstanceIndex), undefined);
-  assert.equal(pool.deriveSubscribers[0], undefined, "세기 전에는 구독하지 않는다");
+  assert.equal(pool.graph.leafReadersOf(0), undefined, "세기 전에는 leaf 간선이 없다");
 });
 
 test("evaluateOrFree를 여러 번 불러도 같은 값을 주고 구독 대상이 늘지 않는다", () => {
@@ -92,8 +92,8 @@ test("evaluateOrFree를 여러 번 불러도 같은 값을 주고 구독 대상�
   assert.equal(pool.evaluateOrFree(exprInstanceIndex), 3);
   assert.equal(pool.evaluateOrFree(exprInstanceIndex), 3);
 
-  assert.deepEqual(pool.pool.entries[exprInstanceIndex].readLeaves, [0, 1]);
-  assert.equal(pool.deriveSubscribers[0], exprInstanceIndex, "leaf 0의 슬롯이 Set으로 바뀌지 않는다");
+  assert.deepEqual(pool.graph.leafEdgesOf(exprInstanceIndex), [0, 1]);
+  assert.equal(pool.graph.leafReadersOf(0), exprInstanceIndex, "leaf 0의 슬롯이 Set으로 바뀌지 않는다");
 });
 
 test("처음 세면 입력 leaf에 구독을 걸어, 입력이 바뀔 때 결과 leaf에 쓴다", () => {
