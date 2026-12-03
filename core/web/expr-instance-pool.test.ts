@@ -39,12 +39,12 @@ const poolOf = (store: ReturnType<typeof createLeafStoreSubject>, exprBytes: Uin
   exprPoolOf(store, exprBytes);
 
 // 식 인스턴스를 만들어 가지 하나가 든 것처럼 observer를 더하고, 처음 센 뒤 결과 leaf에 그 값을 넣고 연결한다(VM의
-// addExprInstance, allocResultLeaf와 같다). 구독은 걸지 않은 상태다.
+// addExprInstance, allocResultLeaf와 같다). 처음 셀 때 입력 leaf에 구독이 걸린다.
 const build = (fixture: ReturnType<typeof sum>) => {
   const pool = poolOf(fixture.store, [fixture.expr, new Uint8Array(load(0))]);
   const exprInstanceIndex = pool.create(0, fixture.pairs, SCOPE_UID);
   pool.graph.addObserver(exprInstanceIndex);
-  const value = pool.evaluate(exprInstanceIndex);
+  const value = pool.evaluateOrFree(exprInstanceIndex);
   fixture.store.write(fixture.resultLeafIndex, value);
   pool.bindResultLeaf(exprInstanceIndex, fixture.resultLeafIndex);
   return { pool, exprInstanceIndex, value, store: fixture.store, pairs: fixture.pairs };
@@ -61,8 +61,7 @@ const rest = (
   const condLeaf = store.alloc([false]);
   const cond = pool.create(COND_EXPR, [STORE, condLeaf], SCOPE_UID);
   pool.graph.addObserver(cond);
-  pool.evaluate(cond);
-  pool.subscribeInputs(cond);
+  pool.evaluateOrFree(cond);
   pool.graph.addEdge(cond, exprInstanceIndex, EDGE_CHOOSE, LABEL_THEN);
   return () => store.set(condLeaf, true);
 };
@@ -77,29 +76,28 @@ test("create는 가지도 식도 붙들지 않은 인스턴스를 만든다", ()
   assert.equal(instance.scopeUid, SCOPE_UID);
 });
 
-test("evaluate는 식을 세되 구독은 걸지 않는다", () => {
-  const { value, store } = build(sum());
-  assert.equal(value, 3);
+test("create는 식을 세지 않고 낡음 표시만 켠다", () => {
+  const fixture = sum();
+  const pool = poolOf(fixture.store, [fixture.expr]);
 
-  store.set(0, 10);
+  const exprInstanceIndex = pool.create(0, fixture.pairs, SCOPE_UID);
 
-  assert.equal(store.get(2), 3, "subscribeInputs 전에는 결과 leaf에 쓰지 않는다");
+  assert.equal(pool.graph.isStale(exprInstanceIndex), true);
+  assert.equal(pool.valueOf(exprInstanceIndex), undefined);
+  assert.equal(pool.deriveSubscribers[0], undefined, "세기 전에는 구독하지 않는다");
 });
 
-test("evaluate를 여러 번 불러도 같은 값을 주고 구독 대상이 늘지 않는다", () => {
+test("evaluateOrFree를 여러 번 불러도 같은 값을 주고 구독 대상이 늘지 않는다", () => {
   const { pool, exprInstanceIndex } = build(sum());
-  assert.equal(pool.evaluate(exprInstanceIndex), 3);
-  assert.equal(pool.evaluate(exprInstanceIndex), 3);
-
-  pool.subscribeInputs(exprInstanceIndex);
+  assert.equal(pool.evaluateOrFree(exprInstanceIndex), 3);
+  assert.equal(pool.evaluateOrFree(exprInstanceIndex), 3);
 
   assert.deepEqual(pool.pool.entries[exprInstanceIndex].readLeaves, [0, 1]);
   assert.equal(pool.deriveSubscribers[0], exprInstanceIndex, "leaf 0의 슬롯이 Set으로 바뀌지 않는다");
 });
 
-test("subscribeInputs하면 입력이 바뀔 때 결과 leaf에 쓴다", () => {
-  const { pool, exprInstanceIndex, store } = build(sum());
-  pool.subscribeInputs(exprInstanceIndex);
+test("처음 세면 입력 leaf에 구독을 걸어, 입력이 바뀔 때 결과 leaf에 쓴다", () => {
+  const { store } = build(sum());
 
   store.set(0, 10);
 
@@ -107,8 +105,7 @@ test("subscribeInputs하면 입력이 바뀔 때 결과 leaf에 쓴다", () => {
 });
 
 test("다시 센 값이 NaN 그대로면 결과 leaf를 통지하지 않는다", () => {
-  const { pool, exprInstanceIndex, store } = build({ ...sum(), store: createLeafStoreSubject([Number.NaN, 2, 0]) });
-  pool.subscribeInputs(exprInstanceIndex);
+  const { store } = build({ ...sum(), store: createLeafStoreSubject([Number.NaN, 2, 0]) });
   const notified: unknown[] = [];
   store.subscribe(2, (value) => notified.push(value));
 
@@ -119,7 +116,6 @@ test("다시 센 값이 NaN 그대로면 결과 leaf를 통지하지 않는다",
 
 test("쉬는 식 인스턴스는 입력이 바뀌어도 세지 않고 바뀐 trigger의 비트를 pendingTriggerMask에 모은다", () => {
   const { pool, exprInstanceIndex, store } = build(sum());
-  pool.subscribeInputs(exprInstanceIndex);
   rest(pool, store, exprInstanceIndex);
 
   store.set(0, 10);
@@ -138,7 +134,6 @@ test("쉬는 식 인스턴스는 입력이 바뀌어도 세지 않고 바뀐 tri
 // 다시 셀 인스턴스인지는 그래프의 낡음 표시 하나로 판정한다. 읽는 leaf가 바뀐 것도 입력이 낡은 것과 같이 표시한다.
 test("읽는 leaf가 바뀐 쉬는 식 인스턴스는 그래프에 낡음 표시가 켜지고, 세면 지운다", () => {
   const { pool, exprInstanceIndex, store } = build(sum());
-  pool.subscribeInputs(exprInstanceIndex);
   const wake = rest(pool, store, exprInstanceIndex);
   assert.equal(pool.graph.isStale(exprInstanceIndex), false);
 
@@ -152,7 +147,6 @@ test("읽는 leaf가 바뀐 쉬는 식 인스턴스는 그래프에 낡음 표�
 
 test("pendingTriggerMask가 이미 0이 아닌 식 인스턴스는 push가 다시 셀 목록에 넣지 않는다", () => {
   const { pool, exprInstanceIndex, store } = build(sum());
-  pool.subscribeInputs(exprInstanceIndex);
   rest(pool, store, exprInstanceIndex);
   // pull은 목록에 든 식 인스턴스마다 그래프에 요청한다. 그 횟수로 목록에 들었는지 본다.
   const { request } = pool.graph;
@@ -174,7 +168,6 @@ test("pendingTriggerMask가 이미 0이 아닌 식 인스턴스는 push가 다�
 
 test("recountPending은 pendingTriggerMask가 0이면 식을 세지 않는다", () => {
   const { pool, exprInstanceIndex } = build(sum());
-  pool.subscribeInputs(exprInstanceIndex);
   const { runExpr } = pool.evaluator;
   let runs = 0;
   pool.evaluator.runExpr = (...args) => {
@@ -189,7 +182,6 @@ test("recountPending은 pendingTriggerMask가 0이면 식을 세지 않는다", 
 
 test("recountPending은 쉬는 동안 바뀐 입력으로 세어 결과 leaf에 쓰고 통지한다", () => {
   const { pool, exprInstanceIndex, store } = build(sum());
-  pool.subscribeInputs(exprInstanceIndex);
   const wake = rest(pool, store, exprInstanceIndex);
   store.set(0, 10);
   wake();
@@ -215,17 +207,6 @@ test("release는 observer 수가 0이 될 때 결과 leaf와 풀 번호를 반�
   pool.graph.removeObserver(exprInstanceIndex);
   assert.deepEqual(pool.pool.free, [exprInstanceIndex], "풀 번호가 반납된다");
   assert.equal(store.alloc([9]), 2, "결과 leaf가 반납되어 다시 쓰인다");
-});
-
-test("낡음 표시가 남은 채 반납한 번호를 새 인스턴스가 재사용해도 표시를 물려받지 않는다", () => {
-  const { pool, exprInstanceIndex, pairs } = build(sum());
-  pool.graph.markStale(exprInstanceIndex);
-  pool.graph.removeObserver(exprInstanceIndex);
-
-  const reused = pool.create(0, pairs, SCOPE_UID);
-
-  assert.equal(reused, exprInstanceIndex, "풀 번호가 재사용된다");
-  assert.equal(pool.graph.isStale(reused), false);
 });
 
 test("반납한 번호를 새 인스턴스가 재사용해도 옛 값을 물려받지 않는다", () => {
@@ -257,7 +238,6 @@ test("활성 간선을 좁힌 채 반납한 번호를 새 인스턴스가 재사
 
 test("구독을 건 채로 release해도 구독이 풀려 반납된 결과 leaf를 건드리지 않는다", () => {
   const { pool, exprInstanceIndex, store } = build(sum());
-  pool.subscribeInputs(exprInstanceIndex);
 
   pool.graph.removeObserver(exprInstanceIndex);
   const reused = store.alloc([99]);
@@ -382,7 +362,6 @@ test("clear하면 공유 맵도 비운다", () => {
 
 test("건너뛸 부분식이 없는 식은 쉬는 동안 입력 leaf 여럿이 바뀌어도 recountPending이 식을 한 번만 센다", () => {
   const { pool, exprInstanceIndex, store } = build(sum());
-  pool.subscribeInputs(exprInstanceIndex);
   const wake = rest(pool, store, exprInstanceIndex);
   store.set(0, 10);
   store.set(1, 20);
@@ -411,7 +390,6 @@ test("resultLeafOf는 결과 leaf를 연결하기 전에는 undefined, 연결한
 
 test("쉬는 동안 입력 여럿이 바뀌면 recountPending이 식을 한 번 세고 맞는 값만 통지한다", () => {
   const { pool, exprInstanceIndex, store } = build(product());
-  pool.subscribeInputs(exprInstanceIndex);
   const wake = rest(pool, store, exprInstanceIndex);
   store.set(0, 4);
   store.set(2, 7);
@@ -440,9 +418,8 @@ const buildTwoSubscribed = () => {
   const instances = [2, 3].map((resultLeafIndex) => {
     const exprInstanceIndex = pool.create(0, pairs, SCOPE_UID);
     pool.graph.addObserver(exprInstanceIndex);
-    store.write(resultLeafIndex, pool.evaluate(exprInstanceIndex));
+    store.write(resultLeafIndex, pool.evaluateOrFree(exprInstanceIndex));
     pool.bindResultLeaf(exprInstanceIndex, resultLeafIndex);
-    pool.subscribeInputs(exprInstanceIndex);
     return exprInstanceIndex;
   });
   return { store, pool, first: instances[0], second: instances[1] };
@@ -508,7 +485,6 @@ test("건너뛸 부분식이 있는 식도 같은 규칙으로 구독하고 reco
   const { pool, exprInstanceIndex, value, store } = build(fixture);
   assert.notEqual(pool.evaluator.skipTable(0), null, "부분식 표가 있는 식이다");
   assert.equal(value, 6);
-  pool.subscribeInputs(exprInstanceIndex);
 
   store.set(2, 7);
   assert.equal(store.get(4), 12, "c가 바뀌면 (a + b)는 건너뛰고 (c - d)만 다시 센다");

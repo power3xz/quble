@@ -46,9 +46,8 @@ const build = (calc: Uint8Array) => {
   );
   const calcInstance = pool.create(1, PAIRS, SCOPE_UID);
   pool.graph.addObserver(calcInstance);
-  store.write(RESULT, pool.evaluate(calcInstance));
+  store.write(RESULT, pool.evaluateOrFree(calcInstance));
   pool.bindResultLeaf(calcInstance, RESULT);
-  pool.subscribeInputs(calcInstance);
 
   // 처음부터 세기(runFromScratch)와 부분 재평가(runPartial의 reevalExpr)가 모두 runExpr를 거친다.
   const counts = new Map<Uint8Array, number>();

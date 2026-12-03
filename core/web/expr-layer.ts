@@ -38,6 +38,10 @@ export type TExprInstance = {
   inputValues: unknown[];
 };
 
+// 아직 한 번도 세지 않은 식 인스턴스의 readLeaves. 같은 배열인지(===)로 처음 세는지 가린다. 처음 센 뒤에는 읽은
+// leaf가 없어도 다른 배열이 된다.
+const NOT_EVALUATED: number[] = [];
+
 // 공유 맵에 없다는 뜻. 식 인스턴스 번호를 돌려주는 findShared가 쓴다.
 export const NOT_SHARED = -1;
 
@@ -107,8 +111,9 @@ export class ExprInstancePool {
   }
 
   // 식 인스턴스를 만든다. 아직 가지도 식도 붙들지 않았다 - 붙드는 쪽이 graph.addObserver나 값 입력 간선의
-  // graph.addEdge를 호출한다. 식은
-  // 아직 세지 않았으며 구독도 걸지 않는다 - evaluate가 세고, subscribeInputs가 건다.
+  // graph.addEdge를 호출한다. 세지 않고 낡음 표시만 켠다 - 그래프가 요청할 때 처음 세고, 센 뒤에 구독을 건다
+  // (evaluateNode). 셀 때마다 읽는 입력(계산 식의 입력, 삼항의 cond)은 여기서 연결한다. 삼항의 갈래는 고를 때
+  // 연결한다(readOperand).
   //
   // cache는 건너뛸 부분식이 생길 수 있거나(mightSkip) READ_LEAF가 있는(hasIndexAccess) 계산 식만 둔다. READ_LEAF가
   // 있어도 주소가 잎 하나면(#A ReadLeaf, nums[pivot]) 건너뛸 것이 없는데, 구독을 옮기는 runPartial로 세려고 cache를
@@ -116,19 +121,33 @@ export class ExprInstancePool {
   // 바뀌어도 flush가 인스턴스당 한 번만 세므로 한 번이면 된다. 삼항은 평가기를 거치지 않아(evaluateTernary) 표를
   // 보지 않는다.
   create = (globalExprIndex: number, pairs: TScope, scopeUid: number): number => {
-    const table =
-      this.exprInputs[globalExprIndex].kind === "ternary" ? null : this.evaluator.skipTable(globalExprIndex);
+    const exprInputs = this.exprInputs[globalExprIndex];
+    const table = exprInputs.kind === "ternary" ? null : this.evaluator.skipTable(globalExprIndex);
     const instance: TExprInstance = {
       globalExprIndex,
       pairs,
       cache: table !== null && (table.mightSkip || table.hasIndexAccess) ? new Array(table.opCount) : null,
-      readLeaves: [],
+      readLeaves: NOT_EVALUATED,
       pendingTriggerMask: 0,
       resultLeaf: undefined,
       scopeUid,
-      inputValues: NO_INPUT_VALUES,
+      inputValues:
+        exprInputs.kind === "calc" && exprInputs.inputs.length > 0
+          ? exprInputs.inputs.map(() => undefined)
+          : NO_INPUT_VALUES,
     };
-    return this.pool.alloc(instance);
+    const exprInstanceIndex = this.pool.alloc(instance);
+    this.graph.markStale(exprInstanceIndex);
+    if (exprInputs.kind === "ternary") {
+      if (exprInputs.cond.tag === FV_EXPR) {
+        this.linkInputInstance(exprInstanceIndex, exprInputs.cond.ref, COND_POSITION);
+      }
+    } else {
+      for (let i = 0; i < exprInputs.inputs.length; i++) {
+        this.linkInputInstance(exprInstanceIndex, exprInputs.inputs[i], i);
+      }
+    }
+    return exprInstanceIndex;
   };
 
   // 통지 전 단계(store.setDeriveStage로 등록한다). push와 pull 두 단계로 나눈다.
@@ -207,12 +226,20 @@ export class ExprInstancePool {
     recountExprInstanceIndices.length = 0;
   };
 
-  // 그래프가 낡은 식 인스턴스를 다시 셀 때 호출한다. 다시 센 값을 돌려주고, 값이 바뀌었으면 결과
-  // leaf에 write하고 changedResultLeaves에 더한다. 낡음 표시 지우기와 노드 값 기록은 그래프가 한다.
+  // 그래프가 낡은 식 인스턴스를 셀 때 호출한다. 센 값을 돌려주고, 값이 바뀌었으면 결과 leaf에 write하고
+  // changedResultLeaves에 더한다. 낡음 표시 지우기와 노드 값 기록은 그래프가 한다. 처음 세는 인스턴스는 evaluate로 세고
+  // 읽은 leaf에 구독을 건다.
   evaluateNode = (exprInstanceIndex: number, inputs: TInputReader): unknown => {
     const previous = this.graph.valueOf(exprInstanceIndex);
-    const value = this.run(exprInstanceIndex, inputs);
-    const { resultLeaf } = this.pool.entries[exprInstanceIndex];
+    const instance = this.pool.entries[exprInstanceIndex];
+    let value: unknown;
+    if (instance.readLeaves === NOT_EVALUATED) {
+      value = this.evaluate(exprInstanceIndex, inputs);
+      this.subscribeInputs(exprInstanceIndex);
+    } else {
+      value = this.run(exprInstanceIndex, inputs);
+    }
+    const { resultLeaf } = instance;
     // NaN이 그대로면 바뀌지 않은 것이다. !==로 비교하면 NaN끼리도 달라 셀 때마다 쓰고 통지한다.
     if (resultLeaf !== undefined && !Object.is(value, previous)) {
       this.store.write(resultLeaf, value);
@@ -242,7 +269,7 @@ export class ExprInstancePool {
       this.graph.markStale(exprInstanceIndex);
       this.recountExprInstanceIndices.push(exprInstanceIndex);
       // 그 값을 읽는 식 인스턴스에 낡음 표시를 올린다. 입력의 새 값은 아직 몰라 trigger 비트는 켜지 않는다 - pull이
-      // 입력을 요청해 값을 비교한 뒤 바뀐 입력만 켠다(linkCalcInputs). 새로 표시된 인스턴스 중 가지가 든 것은 flush의
+      // 입력을 요청해 값을 비교한 뒤 바뀐 입력만 켠다(readInputValues). 새로 표시된 인스턴스 중 가지가 든 것은 flush의
       // pull이 세도록 recountExprInstanceIndices에 넣는다. 읽는 식이 없는 인스턴스가 대부분이라 outgoing이 있을 때만
       // 그래프로 넘긴다.
       if (this.graph.outgoingOf(exprInstanceIndex, EDGE_INPUT) !== undefined) {
@@ -300,36 +327,32 @@ export class ExprInstancePool {
     if (exprInputs.kind === "ternary") {
       const previousChosenPosition = this.chosenPositionOf(exprInstanceIndex);
       const leavingLeaf = instance.readLeaves[previousChosenPosition];
-      const value = this.evaluate(exprInstanceIndex);
+      const value = this.evaluate(exprInstanceIndex, inputs);
       if (this.chosenPositionOf(exprInstanceIndex) !== previousChosenPosition) {
         this.resubscribeBranchLeaf(exprInstanceIndex, leavingLeaf);
       }
       return value;
     }
     const previousReadLeaves = instance.readLeaves;
-    const value = this.evaluate(exprInstanceIndex);
+    const value = this.evaluate(exprInstanceIndex, inputs);
     this.resubscribeChangedLeaves(exprInstanceIndex, previousReadLeaves);
     return value;
   };
 
-  // 식을 처음부터 세어 값을 돌려주고, 읽은 leaf(readLeaves)를 인스턴스에, 값을 그래프의 노드 값에 기록한다. 몇 번을 불러도
-  // 같은 결과다. 구독을 건 채로 부르지 않는다 - 구독 대상(readLeaves)이 바뀌는데 구독은 그대로다. 구독을 건 뒤 다시
-  // 셀 때는 run이 부르고 구독을 옮긴다.
+  // 식을 처음부터 세어 값을 돌려주고, 읽은 leaf(readLeaves)를 인스턴스에 기록한다. 구독은 건드리지 않는다 - 처음 셀
+  // 때는 evaluateNode가 센 뒤에 걸고, 다시 셀 때는 runFromScratch가 센 뒤에 옮긴다.
   //
-  // 입력이 있는 식은 정적 그래프(exprInputs)를 따라 입력 식의 인스턴스를 처음 셀 때 연결한다. 이미 연결한 입력
-  // 인스턴스는 요청해(request) 다시 셀 인스턴스면 먼저 센다. 삼항은 cond를 센 뒤 고른 갈래만 연결하거나 요청하고,
-  // 계산 식은 입력을 모두 연결하거나 요청해 그 값을 inputValues로 평가기에 넘긴다.
-  evaluate = (exprInstanceIndex: number): unknown => {
+  // 입력 값은 inputs로 꺼낸다. 삼항은 cond를 읽은 뒤 고른 갈래만 읽고, 계산 식은 입력을 모두 읽어 inputValues로
+  // 평가기에 넘긴다.
+  private evaluate = (exprInstanceIndex: number, inputs: TInputReader): unknown => {
     const instance = this.pool.entries[exprInstanceIndex];
     const { globalExprIndex, pairs, cache } = instance;
     const exprInputs = this.exprInputs[globalExprIndex];
     if (exprInputs.kind === "ternary") {
-      const chosen = this.evaluateTernary(exprInstanceIndex, exprInputs);
-      this.graph.setValue(exprInstanceIndex, chosen);
-      return chosen;
+      return this.evaluateTernary(exprInstanceIndex, exprInputs, inputs);
     }
     if (exprInputs.inputs.length > 0) {
-      this.linkCalcInputs(exprInstanceIndex, exprInputs.inputs);
+      this.readInputValues(exprInstanceIndex, inputs);
     }
     const expr = this.evaluator.exprBytes[globalExprIndex];
     let value: unknown;
@@ -343,47 +366,25 @@ export class ExprInstancePool {
       value = evaluated.value;
       instance.readLeaves = evaluated.triggerNumberToLeafIndex;
     }
-    this.graph.setValue(exprInstanceIndex, value);
     return value;
   };
 
-  // 방금 만든 식 인스턴스를 처음 센다. throw하면 인스턴스와 그때까지 연결한 입력 인스턴스를 반납하고 다시 throw한다.
-  // 아직 아무도 붙들지 않아 남겨 두면 반납되지 않고, 공유 맵에 올린 뒤라면 다음에 찾은 쪽이 세지 않은 값을 읽는다.
-  // 그래서 공유 맵에는 센 뒤에 올린다.
+  // 방금 만든 식 인스턴스를 그래프에 요청해(request) 처음 세고 그 값을 돌려준다. throw하면 인스턴스와 연결한 입력
+  // 인스턴스를 반납하고(freeIfUnheld) 다시 throw한다. 아직 아무도 붙들지 않아 남겨 두면 반납되지 않는다.
   evaluateOrFree = (exprInstanceIndex: number): unknown => {
     try {
-      return this.evaluate(exprInstanceIndex);
+      this.graph.request(exprInstanceIndex);
     } catch (error) {
       this.graph.freeIfUnheld(exprInstanceIndex);
       throw error;
     }
+    return this.graph.valueOf(exprInstanceIndex);
   };
 
-  // 계산 식의 입력 식 인스턴스를 처음 셀 때 한 번 연결하고, 그 뒤로는 셀 때마다 요청한다. 셀 때마다 그 값을
-  // inputValues에 담는다. 값이 지난번과 다른 입력 자리를 비트로 돌려준다(Object.is로 비교한다 - NaN이 그대로면 같다).
-  // 입력이 32개를 넘으면 자리 비트가 겹치지만 0인지는 맞다. 자리별 비트를 읽는 runPartial은 trigger가 32개 이하인 식만
-  // 맡는다.
-  //   #1 = base - #0, inputs [0]이면 입력 자리 0에 #0의 인스턴스를 연결하고, inputValues [#0의 값]
-  private linkCalcInputs = (exprInstanceIndex: number, inputs: readonly number[]): number => {
-    const instance = this.pool.entries[exprInstanceIndex];
-    if (instance.inputValues === NO_INPUT_VALUES) {
-      instance.inputValues = inputs.map(() => undefined);
-    }
-    const values = instance.inputValues;
-    let changedInputPositions = 0;
-    for (let i = 0; i < inputs.length; i++) {
-      const input = this.requestOrLinkInput(exprInstanceIndex, inputs[i], i);
-      const value = this.graph.valueOf(input);
-      if (!Object.is(value, values[i])) {
-        values[i] = value;
-        changedInputPositions |= 1 << i;
-      }
-    }
-    return changedInputPositions;
-  };
-
-  // 다시 셀 때 계산 식의 입력 값을 자리마다 inputs로 꺼내 인스턴스의 inputValues에 담고, 지난번과 다른 입력 자리를
-  // 비트로 돌려준다(Object.is로 비교한다 - NaN이 그대로면 같다). 입력은 처음 셀 때 모두 연결했다(linkCalcInputs).
+  // 계산 식의 입력 값을 자리마다 inputs로 꺼내 인스턴스의 inputValues에 담고, 지난번과 다른 입력 자리를 비트로
+  // 돌려준다(Object.is로 비교한다 - NaN이 그대로면 같다). 입력이 32개를 넘으면 자리 비트가 겹치지만 0인지는 맞다.
+  // 자리별 비트를 읽는 runPartial은 trigger가 32개 이하인 식만 맡는다. 입력은 create가 모두 연결했다.
+  //   #1 = base - #0, inputs [0]이면 inputValues [#0의 값]
   private readInputValues = (exprInstanceIndex: number, inputs: TInputReader): number => {
     const values = this.pool.entries[exprInstanceIndex].inputValues;
     let changedInputPositions = 0;
@@ -397,51 +398,27 @@ export class ExprInstancePool {
     return changedInputPositions;
   };
 
-  // 삼항을 센다. cond를 읽고, cond 값으로 고른 갈래만 읽는다. 식인 cond와 식인 갈래는 처음 읽을 때 인스턴스를
-  // 연결하고 그 뒤로는 요청하며, 고르지 않은 갈래는 연결하지도 요청하지도 않는다. 잎인 cond와 고른 잎 갈래는
-  // readLeaves의 제 자리에 leafIndex를 기록해 구독 대상으로 두고, 고르지 않은 갈래의 자리는 -1로 둔다.
+  // 삼항을 센다. cond를 읽고, cond 값으로 고른 갈래만 읽는다. 고르지 않은 갈래는 연결하지도 읽지도 않는다. 잎인
+  // cond와 고른 잎 갈래는 readLeaves의 제 자리에 leafIndex를 기록해 구독 대상으로 두고, 고르지 않은 갈래의 자리는
+  // -1로 둔다.
   //   ok ? price * 2 : row.x 에서 ok가 true면 참 갈래 자리에만 price * 2의 인스턴스를 연결하고,
   //   readLeaves [ok의 leaf, -1, -1]
   private evaluateTernary = (
     exprInstanceIndex: number,
     exprInputs: Extract<TExprInputs, { kind: "ternary" }>,
+    inputs: TInputReader,
   ): unknown => {
     const instance = this.pool.entries[exprInstanceIndex];
-    if (instance.readLeaves.length === 0) {
+    if (instance.readLeaves === NOT_EVALUATED) {
       instance.readLeaves = [-1, -1, -1];
     }
-    const condInstance = this.requestOrLinkOperand(exprInstanceIndex, exprInputs.cond, COND_POSITION);
-    const cond = this.readOperand(instance, exprInputs.cond, condInstance, COND_POSITION);
+    const cond = this.readOperand(exprInstanceIndex, exprInputs.cond, COND_POSITION, inputs);
     const chosenPosition = cond ? THEN_POSITION : ELSE_POSITION;
     const branch = cond ? exprInputs.thenBranch : exprInputs.elseBranch;
-    const branchInstance = this.requestOrLinkOperand(exprInstanceIndex, branch, chosenPosition);
-    const value = this.readOperand(instance, branch, branchInstance, chosenPosition);
+    const value = this.readOperand(exprInstanceIndex, branch, chosenPosition, inputs);
     instance.readLeaves[chosenPosition === THEN_POSITION ? ELSE_POSITION : THEN_POSITION] = -1;
     this.graph.setActiveEdges(exprInstanceIndex, cond ? THEN_CHOSEN : ELSE_CHOSEN);
     return value;
-  };
-
-  // 삼항 피연산자가 식이면 requestOrLinkInput으로 그 인스턴스 번호를 돌려준다. 잎이나 상수면 undefined.
-  private requestOrLinkOperand = (
-    exprInstanceIndex: number,
-    operand: TRef,
-    inputPosition: number,
-  ): number | undefined =>
-    operand.tag === FV_EXPR ? this.requestOrLinkInput(exprInstanceIndex, operand.ref, inputPosition) : undefined;
-
-  // 입력 자리(inputPosition)에 연결한 입력 식의 인스턴스 번호를 돌려준다. 이미 연결했으면 요청해 다시 셀 인스턴스면
-  // 세고, 아직이면 연결한다.
-  private requestOrLinkInput = (
-    exprInstanceIndex: number,
-    inputGlobalExprIndex: number,
-    inputPosition: number,
-  ): number => {
-    const linked = this.inputInstanceAt(exprInstanceIndex, inputPosition);
-    if (linked !== undefined) {
-      this.graph.request(linked);
-      return linked;
-    }
-    return this.linkInputInstance(exprInstanceIndex, inputGlobalExprIndex, inputPosition);
   };
 
   // 식 인스턴스의 입력 자리(inputPosition)에 연결한 입력 인스턴스. 연결하지 않았으면 undefined다. 입력은 셋 이하가
@@ -459,20 +436,27 @@ export class ExprInstancePool {
     return undefined;
   };
 
-  // 삼항 피연산자의 값. 상수는 상수풀, 식은 연결한 인스턴스의 값, 잎은 슬롯의 값이다. 잎이면 그 leafIndex(store
-  // leaf가 아니면 -1)를 readLeaves[position]에 기록한다.
-  private readOperand = (
-    instance: TExprInstance,
-    operand: TRef,
-    operandInstance: number | undefined,
-    position: number,
-  ): unknown => {
+  // 삼항 피연산자의 값. 상수는 상수풀, 잎은 슬롯의 값이다. 잎이면 그 leafIndex(store leaf가 아니면 -1)를
+  // readLeaves[position]에 기록한다. 식이면 inputs로 꺼낸다. 처음 고른 갈래라 아직 연결하지 않았으면 먼저 연결하고,
+  // 꺼내다 throw하면 간선을 지워 반납한다(removeEdge) - 남겨 두면 세다 만 인스턴스가 낡음 표시 없이 남아 다시 고를 때
+  // 세지 않는다.
+  private readOperand = (exprInstanceIndex: number, operand: TRef, position: number, inputs: TInputReader): unknown => {
     if (operand.tag === FV_CONST) {
       return this.evaluator.constpool[operand.ref];
     }
     if (operand.tag === FV_EXPR) {
-      return this.graph.valueOf(operandInstance as number);
+      if (this.inputInstanceAt(exprInstanceIndex, position) !== undefined) {
+        return inputs.inputValueAt(exprInstanceIndex, position);
+      }
+      const input = this.linkInputInstance(exprInstanceIndex, operand.ref, position);
+      try {
+        return inputs.inputValueAt(exprInstanceIndex, position);
+      } catch (error) {
+        this.graph.removeEdge(input, exprInstanceIndex, EDGE_INPUT, position);
+        throw error;
+      }
     }
+    const instance = this.pool.entries[exprInstanceIndex];
     const { pairs } = instance;
     instance.readLeaves[position] = this.evaluator.slotLeafIndex(pairs, operand.ref, operand.offset);
     return this.evaluator.slotValue(pairs, operand.ref, operand.offset, 0, null);
@@ -480,8 +464,9 @@ export class ExprInstancePool {
 
   // 식 인스턴스(소비자)가 입력 식(inputGlobalExprIndex)의 인스턴스를 연결한다. 입력 인스턴스는 입력 식의 level 깊이
   // scope에 있고, 그 scope는 소비자 scope에서 부모를 (소비자 level - 입력 level)번 올라가 얻는다. 그 (식, scope)로
-  // 공유 중이면 요청해(쉬는 동안 표시가 남았으면 센다) 재사용하고, 없으면 만들어 세고 공유 맵에 올리고 구독을 건다.
-  // 어느 쪽이든 값 입력 간선을 걸어 붙든다.
+  // 공유 중이면 재사용하고, 없으면 만들어 공유 맵에 올린다. 어느 쪽이든 값 입력 간선을 걸어 붙든다. 세지 않는다 -
+  // 그 값을 읽는 쪽이 inputs로 꺼낼 때 그래프가 요청해 센다. 아직 세지 않은 인스턴스를 공유 맵에 올려도, 찾은 쪽이
+  // 꺼낼 때 낡음 표시로 센다.
   //   @for (row of rows) { ${ok ? price * 2 : row.x} }에서 행의 삼항(level 1)이 price * 2(level 0)를 연결하면
   //   행 scope에서 한 번 올라간 root scope의 인스턴스 하나를 모든 행이 함께 쓴다.
   private linkInputInstance = (
@@ -498,11 +483,7 @@ export class ExprInstancePool {
     let input = this.findShared(inputGlobalExprIndex, inputScopeUid);
     if (input === NOT_SHARED) {
       input = this.create(inputGlobalExprIndex, pairs, inputScopeUid);
-      this.evaluateOrFree(input);
       this.markShared(input);
-      this.subscribeInputs(input);
-    } else {
-      this.graph.request(input);
     }
     this.graph.addEdge(input, exprInstanceIndex, EDGE_INPUT, inputPosition);
     return input;
@@ -578,9 +559,9 @@ export class ExprInstancePool {
     this.pool.release(exprInstanceIndex);
   };
 
-  // 입력 leaf마다 파생 구독을 건다. evaluate가 readLeaves를 채운 뒤 한 번 부르고, 구독은 인스턴스를 반납할 때(free)
+  // 입력 leaf마다 파생 구독을 건다. 처음 센 뒤 evaluateNode가 한 번 부르고, 구독은 인스턴스를 반납할 때(free)
   // 풀 때까지 둔다. 가지가 떼어져 쉬는 동안에도 구독이 남아 push가 바뀐 trigger를 pendingTriggerMask에 모은다.
-  subscribeInputs = (exprInstanceIndex: number): void => {
+  private subscribeInputs = (exprInstanceIndex: number): void => {
     const instance = this.pool.entries[exprInstanceIndex];
     const { readLeaves } = instance;
     for (let readLeafPosition = 0; readLeafPosition < readLeaves.length; readLeafPosition++) {

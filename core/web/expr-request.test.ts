@@ -30,10 +30,9 @@ const setup = (leaves: unknown[]) => {
   const make = (globalExprIndex: number, inputLeaf: number) => {
     const exprInstanceIndex = exprs.create(globalExprIndex, [STORE, inputLeaf], SCOPE_UID);
     exprs.graph.addObserver(exprInstanceIndex);
-    const value = exprs.evaluate(exprInstanceIndex);
+    const value = exprs.evaluateOrFree(exprInstanceIndex);
     const resultLeaf = store.alloc([value]);
     exprs.bindResultLeaf(exprInstanceIndex, resultLeaf);
-    exprs.subscribeInputs(exprInstanceIndex);
     return { exprInstanceIndex, resultLeaf };
   };
   return { store, exprs, make };

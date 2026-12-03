@@ -23,9 +23,8 @@ const build = (
 ) => {
   const exprInstanceIndex = pool.create(globalExprIndex, pairs, 0);
   pool.graph.addObserver(exprInstanceIndex);
-  store.write(resultLeaf, pool.evaluate(exprInstanceIndex));
+  store.write(resultLeaf, pool.evaluateOrFree(exprInstanceIndex));
   pool.bindResultLeaf(exprInstanceIndex, resultLeaf);
-  pool.subscribeInputs(exprInstanceIndex);
   return exprInstanceIndex;
 };
 

@@ -1514,7 +1514,7 @@ export class VM {
 
   // 식 인스턴스를 가지에 싣고 그 값과 인스턴스 번호를 돌려준다. 인스턴스는 식의 level 깊이에 있는 scope에 둔다. level이
   // 이 자리를 컴포넌트 안에서 감싼 @for 깊이보다 낮으면 같은 (globalExprIndex, scopeUid)로 공유 중인 인스턴스를
-  // 재사용하고, 없으면 새로 만들어 세고 입력 leaf에 파생 구독을 건다. 같은 깊이면 행마다 값이 달라 공유할 것이 없어 늘
+  // 재사용하고, 없으면 새로 만들어 센다(처음 셀 때 입력 leaf에 파생 구독이 걸린다). 같은 깊이면 행마다 값이 달라 공유할 것이 없어 늘
   // 새로 만든다. 구독은 인스턴스를 반납할 때까지 둔다.
   //
   // 재사용하면 식을 세지 않고 결과 leaf를 읽는다. 인스턴스가 쉬는 동안 입력이 바뀌어 낡았으면 이 가지가 붙을 때
@@ -1539,7 +1539,6 @@ export class VM {
       if (shared) {
         exprInstancePool.markShared(exprInstanceIndex);
       }
-      exprInstancePool.subscribeInputs(exprInstanceIndex);
     } else {
       value = exprInstancePool.valueOf(exprInstanceIndex);
     }

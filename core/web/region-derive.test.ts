@@ -47,18 +47,16 @@ const setup = () => {
   document.createElement("div").append(region.anchor);
   const cond = exprs.create(1, [STORE, 0], SCOPE_UID);
   exprs.graph.addObserver(cond);
-  exprs.evaluate(cond);
+  exprs.evaluateOrFree(cond);
   exprs.bindResultLeaf(cond, 3);
-  exprs.subscribeInputs(cond);
   const thenBranch = branchPool.entries[region.branchIndices[THEN_INDEX]];
   thenBranch.built = true;
   thenBranch.edgeStartNode = cond;
   thenBranch.edgeLabel = LABEL_THEN;
   const exprInstanceIndex = exprs.create(0, [STORE, 1], SCOPE_UID);
   exprs.graph.addObserver(exprInstanceIndex);
-  exprs.evaluate(exprInstanceIndex);
+  exprs.evaluateOrFree(exprInstanceIndex);
   exprs.bindResultLeaf(exprInstanceIndex, 2);
-  exprs.subscribeInputs(exprInstanceIndex);
   addExprInstanceToBranch(thenBranch, exprInstanceIndex);
   exprs.graph.addEdge(cond, exprInstanceIndex, EDGE_CHOOSE, LABEL_THEN);
   const show = () => activateIf(store, exprs, regionPool, branchPool, regionIndex, THEN_INDEX);
@@ -118,7 +116,7 @@ test("가지를 지우면 가지가 든 식 인스턴스의 결과 leaf를 반�
   // 식 인스턴스 하나가 입력 leaf 둘(0, 1)을 읽고 결과 leaf는 2다.
   const exprInstanceIndex = exprs.create(0, [STORE, 0, STORE, 1], SCOPE_UID);
   exprs.graph.addObserver(exprInstanceIndex);
-  exprs.evaluate(exprInstanceIndex);
+  exprs.evaluateOrFree(exprInstanceIndex);
   exprs.bindResultLeaf(exprInstanceIndex, 2);
   addExprInstanceToBranch(branchPool.entries[branchIndex], exprInstanceIndex);
 
