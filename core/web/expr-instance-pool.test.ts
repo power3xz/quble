@@ -1,5 +1,5 @@
 // 식 인스턴스 풀 - 식을 처음 세고, 입력 leaf에 파생 구독을 걸어 반납할 때까지 둔다. 쉬는 동안(조건이 맞지 않아 pull이
-// 평가하지 않는 동안) 바뀐 입력은 pendingTriggerMask에 모였다가 recountPending이 센다. 인스턴스는 참조 수가 0이 되면
+// 평가하지 않는 동안) 바뀐 입력은 그래프의 바뀐 leaf 자리 비트에 모였다가 recountPending이 센다. 인스턴스는 참조 수가 0이 되면
 // 구독과 결과 leaf와 풀 번호를 반납한다.
 //
 // 식 바이트와 스코프를 직접 지어 풀만 검증한다(컴파일러 없이).
@@ -114,20 +114,20 @@ test("다시 센 값이 NaN 그대로면 결과 leaf를 통지하지 않는다",
   assert.deepEqual(notified, []);
 });
 
-test("쉬는 식 인스턴스는 입력이 바뀌어도 세지 않고 바뀐 trigger의 비트를 pendingTriggerMask에 모은다", () => {
+test("쉬는 식 인스턴스는 입력이 바뀌어도 세지 않고 바뀐 leaf 자리의 비트를 그래프에 모은다", () => {
   const { pool, exprInstanceIndex, store } = build(sum());
   rest(pool, store, exprInstanceIndex);
 
   store.set(0, 10);
   assert.equal(store.get(2), 3, "세지 않는다");
-  assert.equal(pool.pool.entries[exprInstanceIndex].pendingTriggerMask, 0b01);
+  assert.equal(pool.graph.changedLeafPositionsOf(exprInstanceIndex), 0b01);
 
   store.set(1, 20);
   assert.equal(store.get(2), 3);
   assert.equal(
-    pool.pool.entries[exprInstanceIndex].pendingTriggerMask,
+    pool.graph.changedLeafPositionsOf(exprInstanceIndex),
     0b11,
-    "다음 flush에 바뀐 trigger의 비트가 더해진다",
+    "다음 flush에 바뀐 leaf 자리의 비트가 더해진다",
   );
 });
 
@@ -145,7 +145,7 @@ test("읽는 leaf가 바뀐 쉬는 식 인스턴스는 그래프에 낡음 표�
   assert.equal(pool.graph.isStale(exprInstanceIndex), false);
 });
 
-test("pendingTriggerMask가 이미 0이 아닌 식 인스턴스는 push가 다시 셀 목록에 넣지 않는다", () => {
+test("바뀐 leaf 자리 비트가 이미 0이 아닌 식 인스턴스는 다시 셀 목록에 넣지 않는다", () => {
   const { pool, exprInstanceIndex, store } = build(sum());
   rest(pool, store, exprInstanceIndex);
   // pull은 목록에 든 식 인스턴스마다 그래프에 요청한다. 그 횟수로 목록에 들었는지 본다.
@@ -158,7 +158,7 @@ test("pendingTriggerMask가 이미 0이 아닌 식 인스턴스는 push가 다�
     return request(node);
   };
   store.set(0, 10);
-  assert.notEqual(looks, 0, "마스크가 0이던 첫 flush에는 목록에 든다");
+  assert.notEqual(looks, 0, "비트가 0이던 첫 flush에는 목록에 든다");
   const looksAfterFirstFlush = looks;
 
   store.set(0, 11);
@@ -166,7 +166,7 @@ test("pendingTriggerMask가 이미 0이 아닌 식 인스턴스는 push가 다�
   assert.equal(looks, looksAfterFirstFlush);
 });
 
-test("recountPending은 pendingTriggerMask가 0이면 식을 세지 않는다", () => {
+test("recountPending은 식 인스턴스가 낡지 않았으면 세지 않는다", () => {
   const { pool, exprInstanceIndex } = build(sum());
   const { runExpr } = pool.evaluator;
   let runs = 0;
@@ -193,7 +193,7 @@ test("recountPending은 쉬는 동안 바뀐 입력으로 세어 결과 leaf에 
 
   assert.equal(store.get(2), 12);
   assert.deepEqual(notified, [12]);
-  assert.equal(pool.pool.entries[exprInstanceIndex].pendingTriggerMask, 0, "세고 마스크를 지운다");
+  assert.equal(pool.graph.changedLeafPositionsOf(exprInstanceIndex), 0, "세고 비트를 지운다");
 });
 
 test("release는 observer 수가 0이 될 때 결과 leaf와 풀 번호를 반납한다", () => {

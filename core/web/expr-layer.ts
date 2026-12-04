@@ -19,10 +19,6 @@ export type TExprInstance = {
   pairs: TScope;
   // 건너뛸 부분식이 있거나 READ_LEAF가 있는 계산 식만 갖는다(create). 나머지는 cache가 null이다.
   cache: unknown[] | null;
-  // 마지막으로 센 뒤 바뀐 trigger의 비트. leaf 간선 자리 n의 leaf가 바뀌면 flush의 push가 n번 비트를 켜고, 0이 아니면 다시 셀
-  // 인스턴스다. 입력 식의 값이 바뀐 것은 여기 켜지 않고 셀 때 비교해 더한다(runPartial). 셀 때 이 비트로 건너뛰기 표를
-  // 고르고 0으로 지운다. pull이 평가하지 않은 쉬는 인스턴스는 마스크가 다시 붙을 때까지 남는다(recountPending).
-  pendingTriggerMask: number;
   // 식의 값을 write할 leaf. bindResultLeaf 전에는 undefined고, 없으면 센 값을 쓰지 않는다.
   resultLeaf: number | undefined;
   // 이 식 인스턴스가 있는 scope. 늘 식의 level과 같은 깊이의 scope다.
@@ -61,10 +57,6 @@ export class ExprInstancePool {
   store: LeafStoreSubject;
   // 공유 중인 식 인스턴스. shared[globalExprIndex].get(scopeUid)가 식 인스턴스 번호다.
   private shared: Array<Map<number, number>> = [];
-  // flush의 push가 모은 다시 셀 식 인스턴스 번호. flush마다 배열을 만들지 않고 비우며 재사용한다.
-  private recountExprInstanceIndices: number[] = [];
-  // markChanged가 그래프에 낡음 표시를 올리며 새로 표시된 식 인스턴스를 받는 배열. 받을 때마다 비우며 재사용한다.
-  private staleReached: number[] = [];
   // runPartial이 다시 세며 실행한 읽기 명령을 모으는 배열. 셀 때마다 배열을 만들지 않고 비우며 재사용한다.
   private partialReads: number[] = [];
   // 식 인스턴스 사이의 간선. 노드 번호는 식 인스턴스 번호다. pull이 들어오는 고르기 간선과 묶음 간선으로 평가할지 정한다.
@@ -110,7 +102,6 @@ export class ExprInstancePool {
       globalExprIndex,
       pairs,
       cache: table !== null && (table.mightSkip || table.hasIndexAccess) ? new Array(table.opCount) : null,
-      pendingTriggerMask: 0,
       resultLeaf: undefined,
       scopeUid,
       inputValues:
@@ -132,91 +123,52 @@ export class ExprInstancePool {
     return exprInstanceIndex;
   };
 
-  // 통지 전 단계(store.setDeriveStage로 등록한다). push와 pull 두 단계로 나눈다.
-  //   - push: 바뀐 leaf마다 그 leaf를 leaf 간선으로 읽는 식 인스턴스의 pendingTriggerMask에 바뀐 trigger 자리를 켠다. 마스크가
-  //     0이었던 인스턴스만 recountExprInstanceIndices에 넣어, 바뀐 leaf 여럿을 읽는 인스턴스도 한 번만 든다. 앞선
-  //     flush에서 평가하지 않아 마스크가 남은 쉬는 인스턴스도 다시 넣지 않는다 - 다시 붙을 때 recountPending이 센다.
-  //     세지 않는다.
-  //   - pull: recountExprInstanceIndices의 인스턴스를 요청한다(request). 평가 대상인 인스턴스만 그 마스크로 평가해
-  //     결과 leaf에 write한다.
-  // 값이 바뀐 결과 leaf를 돌려준다(없으면 null). 식이 던지면 onError로 넘기고 나머지는 계속 센다.
+  // 통지 전 단계(store.setDeriveStage로 등록한다). 바뀐 leaf마다 그 leaf를 읽는 식 인스턴스를 그래프에 표시하고
+  // (markLeafChanged), 표시를 모두 끝낸 뒤 센다(recountMarked). 평가 대상인 인스턴스만 세어 결과 leaf에 write한다.
+  // 값이 바뀐 결과 leaf를 돌려준다(없으면 null). 식이 throw하면 남은 식을 모두 센 뒤 첫 예외를 onError로 넘긴다.
   //
-  // push가 끝난 뒤에 세므로 마스크에는 이번 flush에 바뀐 trigger가 모두 들어 있다. 세는 도중 READ_LEAF 구독을 다시
-  // 걸어 leaf를 읽는 노드 슬롯이 바뀌어도 push는 이미 끝나 순회가 깨지지 않는다.
+  // 표시를 끝낸 뒤에 세므로 바뀐 leaf 자리 비트에는 이번 flush에 바뀐 자리가 모두 들어 있다. 세는 도중 READ_LEAF의
+  // leaf 간선을 고쳐 leaf를 읽는 노드가 바뀌어도 표시는 이미 끝나 순회가 깨지지 않는다.
   // `${big > 50}`에서 big이 100 -> 200이면 true 그대로라 결과 leaf의 값이 같아 쓰지 않는다.
   flush = (changed: ReadonlySet<number>, onError: (error: unknown) => void): number[] | null => {
     for (const leafIndex of changed) {
-      this.markReaders(leafIndex);
+      this.graph.markLeafChanged(leafIndex);
     }
     this.recountMarked(onError);
     const resultLeaves = this.changedResultLeaves;
     if (resultLeaves !== null) {
-      this.flushResultLeafReaders(resultLeaves, onError);
+      // 이번 flush에서 쓴 결과 leaf를 입력으로 읽는 식 인스턴스를 센다. 합성 인자로 넘긴 식의 결과를 자식 식이 읽으면
+      // 둘 사이에 값 입력 간선이 없어, changed에 이 leaf가 없어 표시하지 못한다. 센 결과가 또 결과 leaf를 쓰면
+      // resultLeaves 뒤에 더해져 이어서 훑는다. 식의 의존은 순환이 없어 끝난다.
+      for (let scanned = 0; scanned < resultLeaves.length; ) {
+        const roundEnd = resultLeaves.length;
+        for (; scanned < roundEnd; scanned++) {
+          this.graph.markLeafChanged(resultLeaves[scanned]);
+        }
+        this.recountMarked(onError);
+      }
     }
     this.changedResultLeaves = null;
     return resultLeaves;
   };
 
-  // leafIndex를 leaf 간선으로 읽는 식 인스턴스마다 그 leaf가 바뀐 것을 표시한다.
-  private markReaders = (leafIndex: number): void => {
-    const derives = this.graph.leafReadersOf(leafIndex);
-    if (derives === undefined) {
-      return;
-    }
-    if (typeof derives === "number") {
-      this.markChanged(derives, leafIndex);
-    } else {
-      for (const exprInstanceIndex of derives) {
-        this.markChanged(exprInstanceIndex, leafIndex);
-      }
-    }
-  };
-
-  // 이번 flush에서 쓴 결과 leaf를 입력으로 읽는 식 인스턴스를 센다. 합성 인자로 넘긴 식의 결과를 자식 식이 읽으면 둘 사이에
-  // 그래프 간선이 없어, flush가 받은 changed에 이 leaf가 없어 표시하지 못한다. 센 결과가 또 결과 leaf를 쓰면 resultLeaves
-  // 뒤에 더해져 이어서 훑는다. 식의 의존은 순환이 없어 끝난다.
-  private flushResultLeafReaders = (resultLeaves: number[], onError: (error: unknown) => void): void => {
-    for (let scanned = 0; scanned < resultLeaves.length; ) {
-      const roundEnd = resultLeaves.length;
-      for (; scanned < roundEnd; scanned++) {
-        this.markReaders(resultLeaves[scanned]);
-      }
-      // 결과 leaf를 읽는 식이 없으면(합성 인자가 없는 평소) 표시된 인스턴스가 없어 셀 것이 없다.
-      if (this.recountExprInstanceIndices.length > 0) {
-        this.recountMarked(onError);
-      }
-    }
-  };
-
-  // recountExprInstanceIndices에 모인 식 인스턴스를 센다. 세고 나면 모음을 비운다.
   private recountMarked = (onError: (error: unknown) => void): void => {
-    const { recountExprInstanceIndices } = this;
-    const { graph } = this;
-    for (const exprInstanceIndex of recountExprInstanceIndices) {
-      // 입력으로만 쓰이는 인스턴스(observer가 없음)는 그 값을 읽는 식 인스턴스가 셀 때 요청한다. 고르지 않은 갈래면
-      // 요청하지 않아 세지 않는다.
-      if (graph.observerCountOf(exprInstanceIndex) === 0) {
-        continue;
-      }
-      // 앞선 request가 재귀로 이미 셌으면 낡음 표시가 지워져 있어 다시 세지 않는다.
-      try {
-        graph.request(exprInstanceIndex);
-      } catch (error) {
-        onError(error);
-      }
+    try {
+      this.graph.recountMarked();
+    } catch (error) {
+      onError(error);
     }
-    recountExprInstanceIndices.length = 0;
   };
 
-  // 그래프가 낡은 식 인스턴스를 셀 때 호출한다. 센 값을 돌려주고, 값이 바뀌었으면 결과 leaf에 write하고
-  // changedResultLeaves에 더한다. 낡음 표시 지우기와 노드 값 기록은 그래프가 한다. leaf 간선이 아직 없는 인스턴스는
-  // 처음 세는 것이라 evaluate로 센다.
-  evaluateNode = (exprInstanceIndex: number, inputs: TInputReader): unknown => {
+  // 그래프가 낡은 식 인스턴스를 셀 때 호출한다. changedLeafPositions는 마지막으로 센 뒤 leaf가 바뀐 leaf 간선 자리의
+  // 비트다. 센 값을 돌려주고, 값이 바뀌었으면 결과 leaf에 write하고 changedResultLeaves에 더한다. 낡음 표시 지우기와
+  // 노드 값 기록은 그래프가 한다. leaf 간선이 아직 없는 인스턴스는 처음 세는 것이라 evaluate로 센다.
+  evaluateNode = (exprInstanceIndex: number, changedLeafPositions: number, inputs: TInputReader): unknown => {
     const previous = this.graph.valueOf(exprInstanceIndex);
     const value =
       this.graph.leafEdgesOf(exprInstanceIndex) === undefined
         ? this.evaluate(exprInstanceIndex, inputs)
-        : this.run(exprInstanceIndex, inputs);
+        : this.run(exprInstanceIndex, changedLeafPositions, inputs);
     const { resultLeaf } = this.pool.entries[exprInstanceIndex];
     // NaN이 그대로면 바뀌지 않은 것이다. !==로 비교하면 NaN끼리도 달라 셀 때마다 쓰고 통지한다.
     if (resultLeaf !== undefined && !Object.is(value, previous)) {
@@ -227,69 +179,30 @@ export class ExprInstancePool {
     return value;
   };
 
-  // 식 인스턴스에 바뀐 leaf를 표시한다. leaf 간선에서 leafIndex인 자리의 비트를 pendingTriggerMask에 켠다. 마스크가
-  // 0이었으면 그래프에 낡음 표시를 켜고, recountExprInstanceIndices에 넣고, 그 값을 읽는 식 인스턴스로 표시를 올린다.
-  // 다시 셀 인스턴스인지는 낡음 표시 하나로 판정하고, 마스크는 어느 trigger가 바뀌었는지만 담는다. 같은 leaf를 두
-  // trigger가 읽으면(부모가 같은 칸을 두 prop으로 넘긴 경우) 두 비트를 켠다.
-  //
-  // 낡음 표시만 켜져 있던 인스턴스도 마스크가 0이라 목록에 다시 든다. 셀 때 표시를 지우므로
-  // 두 번 세지 않고, 위로 올리는 표시도 이미 표시된 인스턴스에서 멈춘다.
-  private markChanged = (exprInstanceIndex: number, leafIndex: number): void => {
-    const instance = this.pool.entries[exprInstanceIndex];
-    const leaves = this.graph.leafEdgesOf(exprInstanceIndex) as readonly number[];
-    const wasZero = instance.pendingTriggerMask === 0;
-    for (let n = 0; n < leaves.length; n++) {
-      if (leaves[n] === leafIndex) {
-        instance.pendingTriggerMask |= 1 << n;
-      }
-    }
-    if (wasZero && instance.pendingTriggerMask !== 0) {
-      this.graph.markStale(exprInstanceIndex);
-      this.recountExprInstanceIndices.push(exprInstanceIndex);
-      // 그 값을 읽는 식 인스턴스에 낡음 표시를 올린다. 입력의 새 값은 아직 몰라 trigger 비트는 켜지 않는다 - pull이
-      // 입력을 요청해 값을 비교한 뒤 바뀐 입력만 켠다(readInputValues). 새로 표시된 인스턴스 중 가지가 든 것은 flush의
-      // pull이 세도록 recountExprInstanceIndices에 넣는다. 읽는 식이 없는 인스턴스가 대부분이라 outgoing이 있을 때만
-      // 그래프로 넘긴다.
-      if (this.graph.outgoingOf(exprInstanceIndex, EDGE_INPUT) !== undefined) {
-        const reached = this.staleReached;
-        this.graph.markStaleDownstream(exprInstanceIndex, reached);
-        for (const output of reached) {
-          if (this.graph.observerCountOf(output) > 0) {
-            this.recountExprInstanceIndices.push(output);
-          }
-        }
-        reached.length = 0;
-      }
-    }
-  };
-
   // 식을 다시 세어 값을 돌려준다. store에도 노드 값에도 기록하지 않는다 - 결과 leaf는 evaluateNode가, 노드 값은
-  // 그래프가 기록한다. 세기 전에 pendingTriggerMask를 0으로 지운다 - 식이 throw해도 마스크가 다음 flush로 남지 않는다.
+  // 그래프가 기록한다. changedLeafPositions는 leaf가 바뀐 leaf 간선 자리, 곧 바뀐 trigger의 비트다.
   //
   // cache가 있는 계산 식은 runPartial이, 나머지는 runFromScratch가 센다.
-  private run = (exprInstanceIndex: number, inputs: TInputReader): unknown => {
+  private run = (exprInstanceIndex: number, changedLeafPositions: number, inputs: TInputReader): unknown => {
     if (this.pool.entries[exprInstanceIndex].cache !== null) {
-      return this.runPartial(exprInstanceIndex, inputs);
+      return this.runPartial(exprInstanceIndex, changedLeafPositions, inputs);
     }
-    return this.runFromScratch(exprInstanceIndex, inputs);
+    return this.runFromScratch(exprInstanceIndex, changedLeafPositions, inputs);
   };
 
-  // cache가 없는 식을 처음부터 다시 센다. 세기 전에 pendingTriggerMask를 지우고, 입력 값을 먼저 꺼내 이번 flush의
-  // 값으로 만든다. 식에 따라 셋으로 나뉜다.
+  // cache가 없는 식을 처음부터 다시 센다. 입력 값을 먼저 꺼내 이번 flush의 값으로 만든다. 식에 따라 둘로 나뉜다.
   //   - 건너뛸 부분식도 READ_LEAF도 없는 계산 식: 읽는 leaf가 바뀌지 않아 읽기를 모으지 않고 센다. 바뀐 leaf가 없고
   //     입력 값도 모두 그대로면 세지 않고 지난 값을 돌려준다.
   //   - 삼항과 표가 없는 계산 식(trigger가 32개를 넘는 식): evaluate로 센다. 읽은 leaf가 달라진 자리는 evaluate가 leaf
   //     간선을 고친다.
-  private runFromScratch = (exprInstanceIndex: number, inputs: TInputReader): unknown => {
+  private runFromScratch = (exprInstanceIndex: number, changedLeafPositions: number, inputs: TInputReader): unknown => {
     const instance = this.pool.entries[exprInstanceIndex];
-    const changedTriggerMask = instance.pendingTriggerMask;
-    instance.pendingTriggerMask = 0;
     const { globalExprIndex } = instance;
     const exprInputs = this.exprInputs[globalExprIndex];
     if (exprInputs.kind === "calc" && this.evaluator.skipTable(globalExprIndex) !== null) {
       if (exprInputs.inputs.length > 0) {
         const changedInputPositions = this.readInputValues(exprInstanceIndex, inputs);
-        if (changedTriggerMask === 0 && changedInputPositions === 0) {
+        if (changedLeafPositions === 0 && changedInputPositions === 0) {
           return this.graph.valueOf(exprInstanceIndex);
         }
       }
@@ -529,8 +442,8 @@ export class ExprInstancePool {
     this.pool.release(exprInstanceIndex);
   };
 
-  // 다시 붙는 가지의 식 인스턴스를 요청해(request), 쉬는 동안 남은 pendingTriggerMask로 평가한다. 요청이 incoming edge의
-  // 시작점을 먼저 요청하므로 시작점도 마스크가 남았으면 먼저 평가한다. 마스크가 0이면 세지 않는다.
+  // 다시 붙는 가지의 식 인스턴스를 요청해(request), 쉬는 동안 남은 바뀐 leaf 자리 비트로 평가한다. 요청이 incoming edge의
+  // 시작점을 먼저 요청하므로 시작점도 낡았으면 먼저 평가한다. 낡지 않았으면 세지 않는다.
   //
   // 값이 바뀐 결과 leaf는 바로 notify한다. 가지는 flush의 notify 단계에서 다시 붙어, 바뀐 결과 leaf를 돌려줄 flush가
   // 이미 끝났다.
@@ -553,18 +466,17 @@ export class ExprInstancePool {
 
   // cache가 있는 계산 식을 다시 센다. 바뀐 trigger(leaf와 입력) 전체로 건너뛰기 표를 골라 한꺼번에 센다. trigger마다
   // 따로 세면 먼저 센 쪽이 다른 부분식의 cache에 든 옛 값을 섞어 쓴다. 입력이 있으면 세기 전에 입력 값을 inputs로
-  // 꺼내(readInputValues) inputValues를 이번 flush의 값으로 만들고, 값이 바뀐 입력의 trigger 비트를 pendingTriggerMask에서 가져온 비트에
-  // 더한다. 바뀐 trigger가 없으면 세지 않는다. READ_LEAF가 있는 식(hasIndexAccess)만 다시 세며
+  // 꺼내(readInputValues) inputValues를 이번 flush의 값으로 만들고, 값이 바뀐 입력의 trigger 비트를 바뀐 leaf 자리
+  // 비트에 더한다. 바뀐 trigger가 없으면 세지 않는다. READ_LEAF가 있는 식(hasIndexAccess)만 다시 세며
   // 실행한 읽기 명령을 모아, 지난번과 다른 leaf를 읽었으면 그 자리의 leaf 간선을 고친다. 다른 식은 읽는
   // leaf가 바뀌지 않아 모으지 않는다 - 모으면 slotValue가 읽을 때마다 push해 다시 세기가 느려진다.
-  private runPartial = (exprInstanceIndex: number, inputs: TInputReader): unknown => {
+  private runPartial = (exprInstanceIndex: number, changedLeafPositions: number, inputs: TInputReader): unknown => {
     const instance = this.pool.entries[exprInstanceIndex];
     const { globalExprIndex, pairs } = instance;
     const expr = this.evaluator.exprBytes[globalExprIndex];
     const table = this.evaluator.skipTable(globalExprIndex) as TExprSkipTable;
     const cache = instance.cache as unknown[];
-    let changedTriggerMask = instance.pendingTriggerMask;
-    instance.pendingTriggerMask = 0;
+    let changedTriggerMask = changedLeafPositions;
     if (instance.inputValues !== NO_INPUT_VALUES) {
       let changedInputPositions = this.readInputValues(exprInstanceIndex, inputs);
       // 값이 바뀐 입력의 trigger 비트를 켠다.

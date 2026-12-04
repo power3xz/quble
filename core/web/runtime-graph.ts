@@ -54,6 +54,12 @@ export class RuntimeGraph implements TInputReader {
   //   (a + b) * a 에서 trigger 자리가 [a, b, a]면 leafIncoming[node] = [a, b, a], leafOutgoing[a] = node
   private leafIncoming: Array<number[] | undefined> = [];
   private leafOutgoing: Array<number | Set<number> | undefined> = [];
+  // 노드 번호로 인덱싱한다. 마지막으로 센 뒤 leaf가 바뀐 leaf 간선 자리의 비트다. 자리 n의 leaf가 바뀌면 n번 비트를
+  // 켠다(markLeafChanged). 셀 때 꺼내 0으로 지우고 노드 평가에 넘긴다. 평가 대상이 아니라 세지 않은 노드는 비트가
+  // 다음에 셀 때까지 남는다. 한 번도 켜지 않은 노드는 undefined다.
+  private changedLeafPositions: number[] = [];
+  // markLeafChanged가 낡음 표시를 켠 노드. recountMarked가 세고 비운다. 배열을 만들지 않고 비우며 재사용한다.
+  private marked: number[] = [];
   // 노드가 가리키는 식 인스턴스. 그래프는 낡은 노드를 다시 셀 때 evaluateNode를 호출해 돌려받은 값을 노드 값에 기록하고,
   // 노드를 반납할 때 free를 호출한다.
   private exprs: Pick<ExprInstancePool, "evaluateNode" | "free">;
@@ -108,6 +114,75 @@ export class RuntimeGraph implements TInputReader {
   leafEdgesOf = (node: number): readonly number[] | undefined => this.leafIncoming[node];
 
   leafReadersOf = (leafIndex: number): number | Set<number> | undefined => this.leafOutgoing[leafIndex];
+
+  changedLeafPositionsOf = (node: number): number => this.changedLeafPositions[node] ?? 0;
+
+  // leafIndex를 leaf 간선으로 읽는 노드마다 그 leaf가 바뀐 것을 표시한다.
+  markLeafChanged = (leafIndex: number): void => {
+    const readers = this.leafOutgoing[leafIndex];
+    if (readers === undefined) {
+      return;
+    }
+    if (typeof readers === "number") {
+      this.markReader(readers, leafIndex);
+    } else {
+      for (const node of readers) {
+        this.markReader(node, leafIndex);
+      }
+    }
+  };
+
+  // node의 leaf 간선에서 leafIndex인 자리의 비트를 켠다. 같은 leaf를 두 자리가 읽으면(부모가 같은 leaf를 두 prop으로
+  // 넘긴 경우) 두 비트를 켠다. 비트가 0이었으면 낡음 표시를 켜고 marked에 넣고, 그 값을 읽는 노드로 표시를 올린다.
+  // 입력 노드의 새 값은 아직 몰라 위로는 비트를 켜지 않는다 - 셀 때 입력 값을 비교한다.
+  //
+  // 비트가 0이 아니던 노드는 이미 marked에 있거나, 앞선 flush에서 평가 대상이 아니라 세지 않고 쉬는 노드다. 둘 다
+  // 다시 넣지 않는다 - 쉬는 노드는 다시 붙을 때 센다. 낡음 표시만 켜져 있던 노드는 비트가 0이라 다시 든다. 셀 때
+  // 표시를 지우므로 두 번 세지 않는다.
+  private markReader = (node: number, leafIndex: number): void => {
+    const leaves = this.leafIncoming[node] as number[];
+    const previous = this.changedLeafPositionsOf(node);
+    let bits = previous;
+    for (let n = 0; n < leaves.length; n++) {
+      if (leaves[n] === leafIndex) {
+        bits |= 1 << n;
+      }
+    }
+    this.changedLeafPositions[node] = bits;
+    if (previous === 0) {
+      this.markStale(node);
+      this.marked.push(node);
+      this.markStaleDownstream(node, this.marked);
+    }
+  };
+
+  // marked의 노드를 요청해 평가 대상이면 센다. 세고 나면 marked를 비운다. 노드 평가가 throw해도 나머지를 모두 센 뒤
+  // 첫 예외를 다시 throw한다 - 이미 바뀐 leaf를 읽는 노드를 세다 말면 화면이 값을 따라오지 못한다.
+  //
+  // observer가 없는 노드(입력으로만 읽힘)는 요청하지 않는다. 그 값을 읽는 노드가 셀 때 요청하고, 삼항이 고르지 않은
+  // 갈래면 세지 않는다. 앞선 요청이 재귀로 이미 센 노드는 낡음 표시가 지워져 다시 세지 않는다.
+  recountMarked = (): void => {
+    const { marked } = this;
+    let failed = false;
+    let firstError: unknown;
+    for (const node of marked) {
+      if (this.observerCountOf(node) === 0) {
+        continue;
+      }
+      try {
+        this.request(node);
+      } catch (error) {
+        if (!failed) {
+          failed = true;
+          firstError = error;
+        }
+      }
+    }
+    marked.length = 0;
+    if (failed) {
+      throw firstError;
+    }
+  };
 
   private addLeafReader = (leafIndex: number, node: number): void => {
     const current = this.leafOutgoing[leafIndex];
@@ -169,8 +244,8 @@ export class RuntimeGraph implements TInputReader {
 
   observerCountOf = (node: number): number => this.observerCounts[node] ?? 0;
 
-  // observer도 값 입력으로 읽는 노드도 없으면 노드를 반납한다. 낡음 표시, 활성 간선, 노드 값, leaf 간선을 지우고 식
-  // 인스턴스를 반납한 뒤(free), 들어오는 값 입력 간선을 놓는다. 그 시작점도 읽는 쪽이 없으면 removeEdge가 함께 반납한다. 입력을
+  // observer도 값 입력으로 읽는 노드도 없으면 노드를 반납한다. 낡음 표시, 바뀐 leaf 자리 비트, 활성 간선, 노드 값,
+  // leaf 간선을 지우고 식 인스턴스를 반납한 뒤(free), 들어오는 값 입력 간선을 놓는다. 그 시작점도 읽는 쪽이 없으면 removeEdge가 함께 반납한다. 입력을
   // 연결하던 중 throw한 노드도 그때까지 건 간선이 있어 여기서 놓인다.
   //
   // 쉬는 동안 낡음 표시가 남은 채 반납될 수 있고, 삼항은 활성 간선을 좁혀 두었다. 번호를 재사용한 새 노드가 물려받지
@@ -180,6 +255,7 @@ export class RuntimeGraph implements TInputReader {
       return;
     }
     this.clearStale(node);
+    this.changedLeafPositions[node] = 0;
     this.resetActiveEdges(node);
     this.setValue(node, undefined);
     const leaves = this.leafIncoming[node];
@@ -261,11 +337,13 @@ export class RuntimeGraph implements TInputReader {
     return true;
   };
 
-  // 낡음 표시를 지우고 노드를 평가해 값을 기록한다. 표시를 평가 전에 지워, 평가가 throw해도 표시가 다음 flush로
-  // 남지 않는다.
+  // 낡음 표시와 바뀐 leaf 자리 비트를 지우고 노드를 평가해 값을 기록한다. 평가 전에 지워, 평가가 throw해도 다음
+  // flush로 남지 않는다.
   private recount = (node: number): void => {
+    const changedLeafPositions = this.changedLeafPositionsOf(node);
     this.stale[node] = false;
-    this.values[node] = this.exprs.evaluateNode(node, this);
+    this.changedLeafPositions[node] = 0;
+    this.values[node] = this.exprs.evaluateNode(node, changedLeafPositions, this);
   };
 
   // 입력은 셋 이하가 대부분이라 값 입력 incoming을 훑어 자리를 찾는다.
@@ -328,6 +406,8 @@ export class RuntimeGraph implements TInputReader {
     this.observerCounts.length = 0;
     this.leafIncoming.length = 0;
     this.leafOutgoing.length = 0;
+    this.changedLeafPositions.length = 0;
+    this.marked.length = 0;
   };
 }
 
