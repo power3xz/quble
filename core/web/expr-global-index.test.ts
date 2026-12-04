@@ -63,10 +63,11 @@ test("skipTable은 같은 globalExprIndex에 같은 표를 돌려준다", () => 
   assert.equal(evaluator.skipTable(1), table);
 });
 
-test("변수가 32개를 넘는 식의 skipTable은 null이다", () => {
+test("trigger가 32개를 넘는 식도 skipTable이 담아 둔 같은 표를 돌려준다", () => {
   const evaluator = evaluatorOf([sumOf33()]);
-  assert.equal(evaluator.skipTable(0), null);
-  assert.equal(evaluator.skipTable(0), null, "다시 물어도 같다");
+  const table = evaluator.skipTable(0);
+  assert.equal(table.mightSkip, false, "건너뛸 부분식을 고르지 못한다");
+  assert.equal(evaluator.skipTable(0), table, "다시 물어도 같다");
 });
 
 test("평가기가 다르면 같은 식 바이트라도 표를 따로 만든다", () => {

@@ -90,7 +90,7 @@ export class ExprEvaluator {
   store: LeafStoreSubject;
   arrayPool: Pool<TArrayInfo>;
   // globalExprIndex -> 건너뛰기 표. undefined는 아직 만들지 않았다는 뜻이다. 평가기(VM)마다 따로 갖는다.
-  private exprTables: Array<TExprSkipTable | null | undefined> = [];
+  private exprTables: Array<TExprSkipTable | undefined> = [];
 
   constructor(constpool: TConstPool, exprBytes: Uint8Array[], store: LeafStoreSubject, arrayPool: Pool<TArrayInfo>) {
     this.constpool = constpool;
@@ -99,9 +99,8 @@ export class ExprEvaluator {
     this.arrayPool = arrayPool;
   }
 
-  // 식 정의당 건너뛰기 표 하나. 같은 globalExprIndex면 같은 표를 돌려준다. trigger가 32개를 넘는 식은
-  // null이고, 그것도 담아 두어 다시 판정하지 않는다.
-  skipTable = (globalExprIndex: number): TExprSkipTable | null => {
+  // 식 정의당 건너뛰기 표 하나. 같은 globalExprIndex면 같은 표를 돌려준다.
+  skipTable = (globalExprIndex: number): TExprSkipTable => {
     let table = this.exprTables[globalExprIndex];
     if (table === undefined) {
       table = buildSkipTable(this.exprBytes[globalExprIndex]);
@@ -111,7 +110,7 @@ export class ExprEvaluator {
   };
 
   // 식을 처음부터 센다. 값과 함께, trigger(expr-skip-table.ts)마다 읽은 leafIndex(triggerNumberToLeafIndex)를 낸다.
-  // 연산 결과는 cache에 써 둔다.
+  // cache가 있으면 연산 결과를 cache에 써 둔다.
   //
   // 읽은 leafIndex는 구독할 칸이다. 세어 보지 않고는 알 수 없어 값과 함께 나온다 - 인덱스 접근은
   // 어느 요소를 읽는지가 인덱스를 세어 봐야 정해진다. 범위 밖 에러로 식이 중간에 멈추면 못 읽은
@@ -128,7 +127,7 @@ export class ExprEvaluator {
     expr: Uint8Array,
     pairs: TScope,
     table: TExprSkipTable,
-    cache: unknown[],
+    cache: unknown[] | null,
     inputValues: readonly unknown[],
   ): { value: unknown; triggerNumberToLeafIndex: number[] } => {
     const reads: number[] = [];
@@ -159,7 +158,7 @@ export class ExprEvaluator {
   //   - 잎 명령 위치 at에 skipPastOps[at]이 있으면, 그 연산까지를 계산하지 않고 cache에 든 그 연산의
   //     지난번 값을 올린 뒤 그 연산 다음 명령으로 간다.
   //   - 연산 결과는 cache[table.opInstrPosToCacheIndex[연산 위치]]에 써 둔다. 다음에 건너뛸 때 이 값을 쓴다.
-  //     표가 없는 식(trigger가 32개를 넘는 식)은 cache도 없어(null) 쓰지 않는다.
+  //     cache가 없는 식(cache가 null)은 쓰지 않는다.
   //   - reads가 있으면 store 칸을 읽을 때마다 leafIndex와 읽은 명령의 위치를 이어 붙인다. a + b에서
   //     a, b가 칸 20, 21이면 [20, 0, 21, 3]. 식 층이 읽은 leaf를 구독하고, 다시 센 뒤 읽은 leaf가 바뀌었으면
   //     구독을 옮기는 데 쓴다.

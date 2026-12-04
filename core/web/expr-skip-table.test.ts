@@ -337,8 +337,13 @@ test("trigger가 32개까지는 마지막 비트(31)까지 써서 표를 만든�
   assert.deepEqual(Object.keys(buildSkipPastOpsOfTriggers(table, expr, maskOf(31))), ["0"]);
 });
 
-test("trigger가 32개를 넘는 식은 비트마스크로 바뀐 trigger를 담지 못해 표를 만들지 않는다", () => {
-  assert.equal(buildSkipTable(sumTimesLast(33)), null);
+test("trigger가 32개를 넘는 식은 trigger 번호표만 만들고, 비트마스크로 담지 못하는 skipPastOps는 만들지 않는다", () => {
+  const table = buildSkipTable(sumTimesLast(33));
+
+  assert.equal(table.triggerNumberToInstrPoses.length, 33);
+  assert.equal(table.instrPosToTriggerNumber[0], 0, "첫 읽기 명령이 trigger 0이다");
+  assert.deepEqual(table.triggerNumberToSkipPastOps, []);
+  assert.equal(table.mightSkip, false);
 });
 
 // 같은 식을 쓰는 인스턴스(@for 행마다 하나씩)가 바뀐 trigger 조합이 같으면 같은 표를 쓰도록 table에 담아 둔다.

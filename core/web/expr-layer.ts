@@ -7,7 +7,7 @@
 
 import { FV_CONST, FV_EXPR, type TExprInputs, type TRef } from "./decode.ts";
 import { type ExprEvaluator, NO_INPUT_VALUES, SKIP_NOTHING } from "./expr-eval.ts";
-import { buildSkipPastOpsOfTriggers, type TExprSkipTable } from "./expr-skip-table.ts";
+import { buildSkipPastOpsOfTriggers, MAX_TRIGGERS } from "./expr-skip-table.ts";
 import type { LeafStoreSubject } from "./leaf-store.ts";
 import { Pool } from "./pool-allocator.ts";
 import {
@@ -38,18 +38,6 @@ export type TExprInstance = {
 
 // 공유 맵에 없다는 뜻. 식 인스턴스 번호를 돌려주는 findShared가 쓴다.
 export const NOT_SHARED = -1;
-
-// runExpr의 reads([leafIndex, 읽은 명령 위치, ...])에서 중복 없는 leafIndex 목록을 만든다. push로 채운 배열은 V8이
-// 늘어날 몫까지 잡아 두므로(원소 하나를 push하면 용량이 17) 길이만큼의 사본을 돌려준다.
-const uniqueLeavesOf = (reads: readonly number[]): number[] => {
-  const leaves: number[] = [];
-  for (let i = 0; i < reads.length; i += 2) {
-    if (!leaves.includes(reads[i])) {
-      leaves.push(reads[i]);
-    }
-  }
-  return leaves.slice();
-};
 
 export class ExprInstancePool {
   pool: Pool<TExprInstance> = new Pool();
@@ -92,16 +80,20 @@ export class ExprInstancePool {
   //
   // cache는 건너뛸 부분식이 생길 수 있거나(mightSkip) READ_LEAF가 있는(hasIndexAccess) 계산 식만 둔다. READ_LEAF가
   // 있어도 주소가 잎 하나면(#A ReadLeaf, nums[pivot]) 건너뛸 것이 없는데, 구독을 옮기는 runPartial로 세려고 cache를
-  // 둔다. 둘 다 없는 식(row.price - #R)과 삼항, 표가 없는 계산 식은 처음부터 센다. 같은 flush에서 읽는 leaf 여럿이
-  // 바뀌어도 flush가 인스턴스당 한 번만 세므로 한 번이면 된다. 삼항은 평가기를 거치지 않아(그래프의 chooseBranch)
-  // 표를 보지 않는다.
+  // 둔다. 둘 다 없는 식(row.price - #R)과 삼항, trigger가 MAX_TRIGGERS개를 넘는 계산 식은 처음부터 센다. 같은
+  // flush에서 읽는 leaf 여럿이 바뀌어도 flush가 인스턴스당 한 번만 세므로 한 번이면 된다. 삼항은 평가기를 거치지
+  // 않아(그래프의 chooseBranch) 표를 보지 않는다.
   create = (globalExprIndex: number, pairs: TScope, scopeUid: number): number => {
     const exprInputs = this.exprInputs[globalExprIndex];
     const table = exprInputs.kind === "ternary" ? null : this.evaluator.skipTable(globalExprIndex);
+    const reevaluatesPartially =
+      table !== null &&
+      table.triggerNumberToInstrPoses.length <= MAX_TRIGGERS &&
+      (table.mightSkip || table.hasIndexAccess);
     const instance: TExprInstance = {
       globalExprIndex,
       pairs,
-      cache: table !== null && (table.mightSkip || table.hasIndexAccess) ? new Array(table.opCount) : null,
+      cache: reevaluatesPartially ? new Array(table.opCount) : null,
       resultLeaf: undefined,
       scopeUid,
       inputValues:
@@ -189,63 +181,47 @@ export class ExprInstancePool {
     return this.runFromScratch(exprInstanceIndex, changedLeafPositions, inputs);
   };
 
-  // cache가 없는 식을 처음부터 다시 센다. 입력 값을 먼저 꺼내 이번 flush의 값으로 만든다. 식에 따라 둘로 나뉜다.
-  //   - 건너뛸 부분식도 READ_LEAF도 없는 계산 식: 읽는 leaf가 바뀌지 않아 읽기를 모으지 않고 센다. 바뀐 leaf가 없고
-  //     입력 값도 모두 그대로면 세지 않고 지난 값을 돌려준다.
-  //   - 표가 없는 계산 식(trigger가 32개를 넘는 식): evaluate로 센다. 읽은 leaf가 달라진 자리는 evaluate가 leaf
-  //     간선을 고친다.
+  // cache가 없는 식을 처음부터 다시 센다. 입력 값을 먼저 꺼내 이번 flush의 값으로 만든다. 바뀐 leaf가 없고 입력
+  // 값도 모두 그대로면 세지 않고 지난 값을 돌려준다. trigger가 32개를 넘는 식은 자리 비트가 겹치지만 0인지는 맞다.
+  //
+  // READ_LEAF나 ELEM_AT이 있는 식(hasIndexAccess)만 실행한 읽기 명령을 모아, 그 trigger 자리의 leaf 간선을 고친다.
+  // 다른 식은 읽는 leaf가 scope로 정해져 바뀌지 않아 모으지 않는다.
   private runFromScratch = (exprInstanceIndex: number, changedLeafPositions: number, inputs: TInputReader): unknown => {
     const instance = this.pool.entries[exprInstanceIndex];
-    const { globalExprIndex } = instance;
-    const exprInputs = this.exprInputs[globalExprIndex] as Extract<TExprInputs, { kind: "calc" }>;
-    if (this.evaluator.skipTable(globalExprIndex) !== null) {
-      if (exprInputs.inputs.length > 0) {
-        const changedInputPositions = this.readInputValues(exprInstanceIndex, inputs);
-        if (changedLeafPositions === 0 && changedInputPositions === 0) {
-          return this.graph.valueOf(exprInstanceIndex);
-        }
-      }
-      const expr = this.evaluator.exprBytes[globalExprIndex];
-      return this.evaluator.runExpr(expr, instance.pairs, null, null, SKIP_NOTHING, null, instance.inputValues);
+    const { globalExprIndex, pairs } = instance;
+    const changedInputPositions =
+      instance.inputValues === NO_INPUT_VALUES ? 0 : this.readInputValues(exprInstanceIndex, inputs);
+    if (changedLeafPositions === 0 && changedInputPositions === 0) {
+      return this.graph.valueOf(exprInstanceIndex);
     }
-    return this.evaluate(exprInstanceIndex, inputs);
+    const expr = this.evaluator.exprBytes[globalExprIndex];
+    const table = this.evaluator.skipTable(globalExprIndex);
+    if (!table.hasIndexAccess) {
+      return this.evaluator.runExpr(expr, pairs, null, null, SKIP_NOTHING, null, instance.inputValues);
+    }
+    // 입력을 요청하다 다른 인스턴스가 이 배열을 사용했을 수 있어, 입력을 요청한 뒤에 비운다.
+    const reads = this.partialReads;
+    reads.length = 0;
+    const value = this.evaluator.runExpr(expr, pairs, null, null, SKIP_NOTHING, reads, instance.inputValues);
+    for (let i = 0; i < reads.length; i += 2) {
+      this.graph.setLeafEdge(exprInstanceIndex, table.instrPosToTriggerNumber[reads[i + 1]], reads[i]);
+    }
+    return value;
   };
 
-  // 식을 처음부터 세어 값을 돌려주고, 읽은 leaf를 그래프의 leaf 간선으로 건다. 처음 셀 때는 목록을 통째로 걸고
-  // (setLeafEdges), 다시 셀 때는 읽은 leaf가 달라진 자리만 고친다(setLeafEdge).
-  //
+  // 식을 처음 세어 값을 돌려주고, trigger마다 읽은 leaf(triggerNumberToLeafIndex)를 그래프의 leaf 간선으로 건다.
   // 입력 값은 inputs로 모두 꺼내 inputValues로 평가기에 넘긴다.
   private evaluate = (exprInstanceIndex: number, inputs: TInputReader): unknown => {
     const instance = this.pool.entries[exprInstanceIndex];
     const { globalExprIndex, pairs, cache } = instance;
-    const exprInputs = this.exprInputs[globalExprIndex] as Extract<TExprInputs, { kind: "calc" }>;
-    if (exprInputs.inputs.length > 0) {
+    if (instance.inputValues !== NO_INPUT_VALUES) {
       this.readInputValues(exprInstanceIndex, inputs);
     }
     const expr = this.evaluator.exprBytes[globalExprIndex];
-    let value: unknown;
-    let leaves: number[];
-    if (cache === null) {
-      const reads: number[] = [];
-      value = this.evaluator.runExpr(expr, pairs, null, null, SKIP_NOTHING, reads, instance.inputValues);
-      leaves = uniqueLeavesOf(reads);
-    } else {
-      const table = this.evaluator.skipTable(globalExprIndex) as TExprSkipTable;
-      const evaluated = this.evaluator.evalExpr(expr, pairs, table, cache, instance.inputValues);
-      value = evaluated.value;
-      leaves = evaluated.triggerNumberToLeafIndex;
-    }
-    const previous = this.graph.leafEdgesOf(exprInstanceIndex);
-    if (previous === undefined) {
-      this.graph.setLeafEdges(exprInstanceIndex, leaves);
-    } else {
-      // 표가 없는 계산 식은 자리가 중복 없는 목록의 순서라 길이가 달라질 수 있다. 남는 옛 자리는 -1로 지운다.
-      const length = Math.max(previous.length, leaves.length);
-      for (let n = 0; n < length; n++) {
-        this.graph.setLeafEdge(exprInstanceIndex, n, n < leaves.length ? leaves[n] : -1);
-      }
-    }
-    return value;
+    const table = this.evaluator.skipTable(globalExprIndex);
+    const evaluated = this.evaluator.evalExpr(expr, pairs, table, cache, instance.inputValues);
+    this.graph.setLeafEdges(exprInstanceIndex, evaluated.triggerNumberToLeafIndex);
+    return evaluated.value;
   };
 
   // 방금 만든 식 인스턴스를 그래프에 요청해(request) 처음 세고 그 값을 돌려준다. throw하면 인스턴스와 연결한 입력
@@ -457,7 +433,7 @@ export class ExprInstancePool {
     const instance = this.pool.entries[exprInstanceIndex];
     const { globalExprIndex, pairs } = instance;
     const expr = this.evaluator.exprBytes[globalExprIndex];
-    const table = this.evaluator.skipTable(globalExprIndex) as TExprSkipTable;
+    const table = this.evaluator.skipTable(globalExprIndex);
     const cache = instance.cache as unknown[];
     let changedTriggerMask = changedLeafPositions;
     if (instance.inputValues !== NO_INPUT_VALUES) {

@@ -96,6 +96,16 @@ test("evaluateOrFree를 여러 번 불러도 같은 값을 주고 구독 대상�
   assert.equal(pool.graph.leafReadersOf(0), exprInstanceIndex, "leaf 0의 슬롯이 Set으로 바뀌지 않는다");
 });
 
+test("cache가 없는 식도 leaf 간선의 자리가 trigger 번호라, 두 trigger가 같은 leaf를 읽으면 두 자리에 든다", () => {
+  // a + b에서 a와 b 슬롯이 모두 leaf 0을 가리킨다(부모가 같은 leaf를 두 prop으로 넘긴 경우).
+  const fixture = { ...sum(), pairs: [STORE, 0, STORE, 0] };
+  const { pool, exprInstanceIndex } = build(fixture);
+  assert.equal(pool.pool.entries[exprInstanceIndex].cache, null, "건너뛸 부분식이 없는 식이다");
+
+  assert.deepEqual(pool.graph.leafEdgesOf(exprInstanceIndex), [0, 0]);
+  assert.equal(pool.graph.leafReadersOf(0), exprInstanceIndex, "읽는 노드에는 한 번 든다");
+});
+
 test("처음 세면 입력 leaf에 구독을 걸어, 입력이 바뀔 때 결과 leaf에 쓴다", () => {
   const { store } = build(sum());
 

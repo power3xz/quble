@@ -78,7 +78,7 @@ export type TExprSkipTable = {
   // trigger는 #0=0, a=1, #1=2라 [0, 2]다.
   inputPositionToTriggerNumber: Uint8Array;
   // trigger 번호 -> 그 trigger가 바뀌었을 때의 skipPastOps. trigger가 식에 여러 번 나오면 그 위치들이 함께
-  // 바뀐 것으로 본다. c(2)는 { 0: 6, 11: 17 }.
+  // 바뀐 것으로 본다. c(2)는 { 0: 6, 11: 17 }. trigger가 MAX_TRIGGERS개를 넘는 식은 비어 있다.
   triggerNumberToSkipPastOps: TSkipPastOps[];
   // 둘 이상의 trigger가 함께 바뀌었을 때의 skipPastOps. 키는 바뀐 trigger 번호를 비트로 모은 정수(trigger a=0,
   // c=2가 바뀌면 0b101). 같은 식을 쓰는 인스턴스(@for 행마다 하나씩)가 같은 조합이면 같은 표를 쓰도록, 조합이
@@ -123,14 +123,15 @@ const triggerKey = (expr: Uint8Array, pc: number) => {
   return (cell << 16) | (expr[pc + 1] << 8) | expr[pc + 2];
 };
 
-// 바뀐 trigger 조합을 비트마스크로 다루므로 표를 만들 수 있는 trigger 수의 상한이다.
-const MAX_TRIGGERS = 32;
+// 바뀐 trigger 조합을 비트마스크로 다루므로 건너뛸 부분식을 고를 수 있는 trigger 수의 상한이다.
+export const MAX_TRIGGERS = 32;
 
 // 어느 trigger가 바뀌어도 건너뛸 부분식이 없는 식(a - b, big > 50)도 표를 만든다. 그 표의 skipPastOps는
 // 모두 비어 있고 mightSkip이 false다. 식 층은 표로 그 식에 READ_LEAF와 ELEM_AT이 없는지(hasIndexAccess) 보고
 // 읽기를 모으지 않고 센다.
-// trigger가 32개를 넘는 식만 null이다. 바뀐 trigger를 번호를 비트로 모은 32비트 정수로 다루기 때문이다.
-export const buildSkipTable = (expr: Uint8Array): TExprSkipTable | null => {
+// trigger가 MAX_TRIGGERS개를 넘는 식은 trigger 번호표만 만들고 trigger별 skipPastOps는 만들지 않는다(mightSkip이
+// false다). 바뀐 trigger를 번호를 비트로 모은 32비트 정수로 다루기 때문이다. 그런 식은 늘 처음부터 센다.
+export const buildSkipTable = (expr: Uint8Array): TExprSkipTable => {
   const len = expr.length;
   const sameStartOpChain = new Uint8Array(len).fill(CHAIN_END);
   const opInstrPosToCacheIndex = new Uint8Array(len);
@@ -208,10 +209,6 @@ export const buildSkipTable = (expr: Uint8Array): TExprSkipTable | null => {
     opInstrPosToCacheIndex[pc] = opCount++;
   }
 
-  if (positions.length > MAX_TRIGGERS) {
-    return null;
-  }
-
   const table: TExprSkipTable = {
     sameStartOpChain,
     opInstrPosToCacheIndex,
@@ -224,6 +221,9 @@ export const buildSkipTable = (expr: Uint8Array): TExprSkipTable | null => {
     hasIndexAccess,
     mightSkip: false,
   };
+  if (positions.length > MAX_TRIGGERS) {
+    return table;
+  }
   table.triggerNumberToSkipPastOps = table.triggerNumberToInstrPoses.map((p) => buildSkipPastOps(table, expr, p));
   table.mightSkip = table.triggerNumberToSkipPastOps.some((skipPastOps) => Object.keys(skipPastOps).length > 0);
   return table;
