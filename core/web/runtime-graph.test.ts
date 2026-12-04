@@ -5,7 +5,19 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { EDGE_CHOOSE, EDGE_GROUP, EDGE_INPUT, LABEL_ELSE, LABEL_THEN, RuntimeGraph } from "./runtime-graph.ts";
+import {
+  COND_POSITION,
+  EDGE_CHOOSE,
+  EDGE_GROUP,
+  EDGE_INPUT,
+  ELSE_POSITION,
+  LABEL_ELSE,
+  LABEL_THEN,
+  NODE_CALC,
+  NODE_TERNARY,
+  RuntimeGraph,
+  THEN_POSITION,
+} from "./runtime-graph.ts";
 
 // 노드를 평가하지 않는 테스트의 식 층. 평가가 호출되면 테스트가 잘못된 것이다. 반납은 그래프 상태만 보므로 아무것도
 // 하지 않는다.
@@ -13,6 +25,10 @@ const UNUSED_EVALUATOR: ConstructorParameters<typeof RuntimeGraph>[0] = {
   evaluateNode: () => {
     throw new Error("평가하지 않는 테스트다");
   },
+  operandValue: () => {
+    throw new Error("평가하지 않는 테스트다");
+  },
+  writeResult: () => {},
   free: () => {},
 };
 
@@ -20,11 +36,11 @@ const UNUSED_EVALUATOR: ConstructorParameters<typeof RuntimeGraph>[0] = {
 const recordingGraphOf = (newValues: Record<number, unknown>) => {
   const evaluated: number[] = [];
   const graph = new RuntimeGraph({
+    ...UNUSED_EVALUATOR,
     evaluateNode: (node) => {
       evaluated.push(node);
       return newValues[node];
     },
-    free: () => {},
   });
   return { graph, evaluated };
 };
@@ -117,9 +133,6 @@ test("clear하면 낡음 표시도 없어진다", () => {
 });
 
 // 활성 간선 테스트는 삼항 모양을 쓴다. 삼항은 입력 자리 0에 cond, 1에 참 갈래, 2에 거짓 갈래를 둔다.
-const COND_POSITION = 0;
-const THEN_POSITION = 1;
-const ELSE_POSITION = 2;
 const COND_BIT = 1 << COND_POSITION;
 const THEN_BIT = 1 << THEN_POSITION;
 const ELSE_BIT = 1 << ELSE_POSITION;
@@ -387,6 +400,61 @@ test("노드를 반납하면 leaf 간선도 지운다", () => {
   assert.equal(graph.leafEdgesOf(0), undefined);
   assert.equal(graph.leafReadersOf(5), undefined);
   assert.equal(graph.leafReadersOf(6), undefined);
+});
+
+// 삼항 노드 0의 피연산자 값을 operands[자리]로 돌려주고, 꺼낸 자리를 순서대로 read에 담는 그래프.
+const ternaryGraphOf = (operands: unknown[]) => {
+  const read: number[] = [];
+  const graph = new RuntimeGraph({
+    ...UNUSED_EVALUATOR,
+    operandValue: (_node, position) => {
+      read.push(position);
+      return operands[position];
+    },
+  });
+  graph.addNode(0, NODE_TERNARY);
+  return { graph, read };
+};
+
+test("삼항 노드는 cond가 truthy면 참 갈래만 꺼내고 그 간선만 활성으로 둔다", () => {
+  const { graph, read } = ternaryGraphOf([1, "then", "else"]);
+
+  graph.request(0);
+
+  assert.deepEqual(read, [COND_POSITION, THEN_POSITION]);
+  assert.equal(graph.valueOf(0), "then");
+  assert.equal(graph.isEdgeActive(0, THEN_POSITION), true);
+  assert.equal(graph.isEdgeActive(0, ELSE_POSITION), false);
+});
+
+test("삼항 노드는 cond가 falsy면 거짓 갈래만 꺼내고, 떠난 갈래의 leaf 간선을 지운다", () => {
+  const { graph, read } = ternaryGraphOf([0, "then", "else"]);
+  graph.setLeafEdges(0, [-1, 5, -1]);
+
+  graph.request(0);
+
+  assert.deepEqual(read, [COND_POSITION, ELSE_POSITION]);
+  assert.equal(graph.valueOf(0), "else");
+  assert.equal(graph.isEdgeActive(0, THEN_POSITION), false);
+  assert.deepEqual(graph.leafEdgesOf(0), [-1, -1, -1]);
+  assert.equal(graph.leafReadersOf(5), undefined);
+});
+
+test("다시 센 값이 지난 값과 같으면 writeResult를 호출하지 않는다", () => {
+  const written: unknown[] = [];
+  const graph = new RuntimeGraph({
+    ...UNUSED_EVALUATOR,
+    evaluateNode: () => Number.NaN,
+    writeResult: (_node, value) => written.push(value),
+  });
+  graph.addNode(0, NODE_CALC);
+  graph.request(0);
+  assert.equal(written.length, 1, "처음 센 값은 기록한다");
+
+  graph.markStale(0);
+  graph.request(0);
+
+  assert.equal(written.length, 1, "NaN이 그대로면 바뀌지 않은 것이다");
 });
 
 test("clear하면 observer 수도 0이 된다", () => {

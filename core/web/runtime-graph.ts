@@ -6,6 +6,8 @@
 
 import type { ExprInstancePool } from "./expr-layer.ts";
 
+type TNodeExprs = Pick<ExprInstancePool, "evaluateNode" | "operandValue" | "writeResult" | "free">;
+
 // 고르기 간선. 시작점은 @if의 조건 식이고 label은 LABEL_THEN이나 LABEL_ELSE다. `@if (c) { ${x} }`면
 // `[c] --(then)--> [x]`이고, flush의 pull은 c의 값이 then과 맞을 때만 x를 평가한다.
 export const EDGE_CHOOSE = 0;
@@ -18,6 +20,21 @@ export type TEdgeKind = typeof EDGE_CHOOSE | typeof EDGE_INPUT | typeof EDGE_GRO
 // 고르기 간선의 label. then은 조건이 truthy일 때, else는 falsy일 때 끝점을 평가한다.
 export const LABEL_THEN = 0;
 export const LABEL_ELSE = 1;
+
+// 노드 종류. 그래프가 종류로 노드를 세는 방법을 고른다(recount).
+//   - 계산 식: 식 층의 evaluateNode가 센다.
+//   - 삼항: 그래프가 cond로 갈래를 고르고(chooseBranch), 피연산자 값만 식 층에서 꺼낸다(operandValue).
+export const NODE_CALC = 0;
+export const NODE_TERNARY = 1;
+export type TNodeKind = typeof NODE_CALC | typeof NODE_TERNARY;
+
+// 삼항의 입력 자리. 값 입력 간선의 label과 leaf 간선의 자리가 이 자리다.
+export const COND_POSITION = 0;
+export const THEN_POSITION = 1;
+export const ELSE_POSITION = 2;
+// 삼항이 고른 갈래에 따라 설정하는 활성 간선. cond는 늘 활성이다.
+const THEN_CHOSEN = (1 << COND_POSITION) | (1 << THEN_POSITION);
+const ELSE_CHOSEN = (1 << COND_POSITION) | (1 << ELSE_POSITION);
 
 // 들어오는 값 입력 간선이 모두 활성이다. 비트가 모두 켜진 값이다. 바깥에 내놓지 않는다 - "모두 활성"은 이 값과 노드의
 // 입력 자리를 모두 켠 비트(입력 자리 0, 1이면 0b11) 두 가지로 나타날 수 있어, 값을 비교하면 틀린다. 판정은 isEdgeActive로만
@@ -60,13 +77,21 @@ export class RuntimeGraph implements TInputReader {
   private changedLeafPositions: number[] = [];
   // markLeafChanged가 낡음 표시를 켠 노드. recountMarked가 세고 비운다. 배열을 만들지 않고 비우며 재사용한다.
   private marked: number[] = [];
-  // 노드가 가리키는 식 인스턴스. 그래프는 낡은 노드를 다시 셀 때 evaluateNode를 호출해 돌려받은 값을 노드 값에 기록하고,
-  // 노드를 반납할 때 free를 호출한다.
-  private exprs: Pick<ExprInstancePool, "evaluateNode" | "free">;
+  // 노드 번호로 인덱싱한다. 노드 종류(NODE_CALC, NODE_TERNARY)다. addNode가 기록한다.
+  private kinds: TNodeKind[] = [];
+  // 노드가 가리키는 식 인스턴스. 그래프는 낡은 노드를 다시 셀 때 계산 식이면 evaluateNode를, 삼항이면 operandValue를
+  // 호출하고, 값이 바뀌었으면 writeResult를 호출한다. 노드를 반납할 때 free를 호출한다.
+  private exprs: TNodeExprs;
 
-  constructor(exprs: Pick<ExprInstancePool, "evaluateNode" | "free">) {
+  constructor(exprs: TNodeExprs) {
     this.exprs = exprs;
   }
+
+  // 노드 종류를 기록하고 낡음 표시를 켠다. 처음 요청할 때 센다.
+  addNode = (node: number, kind: TNodeKind): void => {
+    this.kinds[node] = kind;
+    this.stale[node] = true;
+  };
 
   addEdge = (startNode: number, endNode: number, kind: TEdgeKind, label: number): void => {
     addToList(this.outgoing[kind], startNode, endNode, label);
@@ -339,11 +364,38 @@ export class RuntimeGraph implements TInputReader {
 
   // 낡음 표시와 바뀐 leaf 자리 비트를 지우고 노드를 평가해 값을 기록한다. 평가 전에 지워, 평가가 throw해도 다음
   // flush로 남지 않는다.
+  //
+  // 값이 바뀌었으면 writeResult를 호출한다. NaN이 그대로면 바뀌지 않은 것이다 - !==로 비교하면 NaN끼리도 달라 셀
+  // 때마다 쓰고 통지한다.
   private recount = (node: number): void => {
     const changedLeafPositions = this.changedLeafPositionsOf(node);
+    const previous = this.values[node];
     this.stale[node] = false;
     this.changedLeafPositions[node] = 0;
-    this.values[node] = this.exprs.evaluateNode(node, changedLeafPositions, this);
+    const value =
+      this.kinds[node] === NODE_TERNARY
+        ? this.chooseBranch(node)
+        : this.exprs.evaluateNode(node, changedLeafPositions, this);
+    this.values[node] = value;
+    if (!Object.is(value, previous)) {
+      this.exprs.writeResult(node, value);
+    }
+  };
+
+  // 삼항을 센다. cond 값으로 갈래를 고르고 고른 갈래의 값을 돌려준다. 고르지 않은 갈래는 꺼내지 않아 세지 않는다.
+  // leaf 간선은 [cond, 참 갈래, 거짓 갈래] 자리로 두고, 고르지 않은 갈래의 자리는 -1로 지운다. 잎인 피연산자의 leaf
+  // 간선은 operandValue가 건다.
+  //   ok ? price * 2 : row.x 에서 ok가 true면 참 갈래만 꺼내고 leaf 간선 [ok의 leaf, -1, -1]
+  private chooseBranch = (node: number): unknown => {
+    if (this.leafIncoming[node] === undefined) {
+      this.setLeafEdges(node, [-1, -1, -1]);
+    }
+    const cond = this.exprs.operandValue(node, COND_POSITION, this);
+    const chosenPosition = cond ? THEN_POSITION : ELSE_POSITION;
+    const value = this.exprs.operandValue(node, chosenPosition, this);
+    this.setLeafEdge(node, cond ? ELSE_POSITION : THEN_POSITION, -1);
+    this.setActiveEdges(node, cond ? THEN_CHOSEN : ELSE_CHOSEN);
+    return value;
   };
 
   // 입력은 셋 이하가 대부분이라 값 입력 incoming을 훑어 자리를 찾는다.
@@ -408,6 +460,7 @@ export class RuntimeGraph implements TInputReader {
     this.leafOutgoing.length = 0;
     this.changedLeafPositions.length = 0;
     this.marked.length = 0;
+    this.kinds.length = 0;
   };
 }
 
