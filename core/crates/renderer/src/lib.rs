@@ -1,8 +1,8 @@
 //! Quble SSR 렌더러(프로토타입): qubb + 루트 props 데이터(JSON)로 HTML 문자열을 만든다.
 //!
 //! JS 런타임(core/web/runtime-interpreter.ts)이 처음 그릴 때 만드는 DOM과 같은 모양을 문자열로 낸다 - 같은
-//! 순서로 opcode를 해석하되 노드 대신 문자열을, 구독 대신 아무것도 만들지 않는다. region 앵커 주석
-//! (`<!--qb:region#N-->`)도 런타임과 같은 번호로 낸다.
+//! 순서로 opcode를 해석하되 노드 대신 문자열을, 구독 대신 아무것도 만들지 않는다. 블록 앵커 주석
+//! (`<!--qb:block#N-->`)도 런타임과 같은 블록 노드 번호로 낸다.
 
 pub mod json;
 
@@ -61,12 +61,12 @@ pub fn render_value(
         out: String::new(),
         links: Vec::new(),
         loaded_res: Vec::new(),
-        next_region: 0,
+        next_block: 0,
         last_was_text: false,
         derived: Vec::new(),
     };
-    // 루트도 region 하나다(런타임 compile의 rootRegion) - 앵커가 루트 노드들 맨 앞에 선다.
-    r.region_anchor();
+    // 루트도 @if 블록 하나다(런타임 openRootBlock) - 앵커가 루트 노드들 맨 앞에 선다.
+    r.if_block_anchor();
     let start = def.code_off as usize;
     r.interpret(
         &mut root_pairs.clone(),
@@ -364,8 +364,10 @@ struct Renderer<'m> {
     out: String,
     links: Vec<String>,
     loaded_res: Vec<u16>,
-    /// 다음 region 번호. 런타임 regionPool이 처음 그릴 때 매기는 순서(앞순회)와 같다.
-    next_region: usize,
+    /// 다음 블록 노드 번호. 런타임 blockPool이 처음 그릴 때 매기는 순서와 같다 - @if는 @if 블록, then, else를
+    /// 한꺼번에 만든 뒤 보이는 가지를 그리고, 반응형 @for는 @for 블록을 만든 뒤 회차마다 회차 블록을 만들고
+    /// 그 본문을 그린다.
+    next_block: usize,
     /// 바로 앞에 낸 노드가 텍스트인가 - 이어서 텍스트를 내면 경계 표시를 끼운다.
     last_was_text: bool,
     /// PUSH_EXPR가 센 파생 값들(Slot::Derived가 인덱스로 가리킨다). 합성마다 쌓이고 비우지 않는다.
@@ -386,11 +388,26 @@ const VOID_TAGS: [&str; 13] = [
 ];
 
 impl Renderer<'_> {
-    fn region_anchor(&mut self) {
+    /// 런타임의 블록 하나 만들기(blockPool.alloc 한 번)에 해당한다. 블록 노드 번호를 받아 돌려준다.
+    fn alloc_block(&mut self) -> usize {
+        let block_node = self.next_block;
+        self.next_block += 1;
+        block_node
+    }
+
+    /// 블록 노드 번호로 앵커 주석을 낸다.
+    fn block_anchor(&mut self, block_node: usize) {
         self.out
-            .push_str(&format!("<!--qb:region#{}-->", self.next_region));
-        self.next_region += 1;
+            .push_str(&format!("<!--qb:block#{block_node}-->"));
         self.last_was_text = false;
+    }
+
+    /// @if 블록과 then, else 가지 블록을 런타임과 같은 순서로 만들고 @if 블록의 앵커를 낸다(런타임 appendIfBlock).
+    fn if_block_anchor(&mut self) {
+        let if_block = self.alloc_block();
+        self.alloc_block(); // then
+        self.alloc_block(); // else
+        self.block_anchor(if_block);
     }
 
     /// 텍스트 노드 하나를 낸다. 노드 경계가 HTML에서 사라지는 두 경우에 표시를 남긴다.
@@ -599,7 +616,7 @@ impl Renderer<'_> {
                             v
                         }
                     };
-                    self.region_anchor();
+                    self.if_block_anchor();
                     let then_end = scan_end(code, pc, Scan::Branch)?;
                     let (else_start, if_end) = match Op::from_u8(code[then_end]) {
                         Some(Op::Else) => (
@@ -619,7 +636,7 @@ impl Renderer<'_> {
                     pc = if_end + 1;
                 }
                 Op::ForRaw | Op::ForCountVar | Op::ForCountExpr | Op::ForArrayVar => {
-                    // (반응형이라 region이 있는가, 회차 수, 회차마다 요소 시작 leaf)
+                    // (반응형이라 @for 블록이 있는가, 회차 수, 회차마다 요소 시작 leaf)
                     let (reactive, count, elem_starts): (bool, usize, Option<Vec<usize>>) = match op
                     {
                         Op::ForRaw => (false, u16at(&mut pc) as usize, None),
@@ -635,7 +652,7 @@ impl Renderer<'_> {
                             };
                             (matches!(slot, Slot::Store(_) | Slot::Derived(_)), count, None)
                         }
-                        // 런타임은 식 인스턴스의 결과 칸을 구독하는 region을 연다 - 슬롯 kind와 무관하게 반응형이다.
+                        // 런타임은 식 인스턴스의 결과 칸을 구독하는 @for 블록을 연다 - 슬롯 kind와 무관하게 반응형이다.
                         Op::ForCountExpr => {
                             let v = self.eval_expr(code[pc], pairs, &def.exprs)?;
                             pc += 1;
@@ -660,9 +677,14 @@ impl Renderer<'_> {
                     };
                     let body_end = scan_end(code, pc, Scan::For)?;
                     if reactive {
-                        self.region_anchor();
+                        let for_block = self.alloc_block();
+                        self.block_anchor(for_block);
                     }
                     for i in 0..count {
+                        // 반응형이면 런타임이 회차마다 회차 가지 블록을 만든 뒤 본문을 그린다.
+                        if reactive {
+                            self.alloc_block();
+                        }
                         // 회차변수 슬롯 2칸 - item, index. 배열 @for의 item은 그 요소 leaf다.
                         let item = match &elem_starts {
                             Some(starts) => Slot::Store(starts[i]),

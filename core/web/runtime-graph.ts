@@ -1,5 +1,7 @@
-// 식 인스턴스 의존 그래프 - 노드는 식 인스턴스 번호다. 간선 A -> B는 B를 평가하기 전에 A를 먼저 확정해야 한다는
-// 뜻이다. 노드마다 간선 종류별로 incoming과 outgoing 목록을 두고, 목록에는 [상대 노드, label]을 나란히 담는다.
+// 식 인스턴스 의존 그래프 - 노드는 식 노드(식 인스턴스 번호)와 블록 노드(블록 풀 번호, block.ts) 두 종류다. 두 번호는
+// 공간이 따로다. 간선 A -> B는 B를 평가하기 전에 A를 먼저 확정해야 한다는 뜻이다. 노드마다 간선 종류별로 incoming과
+// outgoing 목록을 두고, 목록에는 [상대 노드, label]을 나란히 담는다. 간선 종류마다 시작점과 끝점의 노드 종류가 정해져
+// 있어(간선 상수 주석), 종류별 목록은 한 번호 공간으로만 인덱싱된다.
 //
 // label은 간선에 붙은 숫자이고 그 뜻은 간선 종류가 정한다. 고르기 간선과 묶음 간선의 label은 request가 시작점
 // 노드의 값과 비교해, 끝점이 평가 대상인지 정한다.
@@ -36,14 +38,28 @@ type TNodeExprs = Pick<
   | "writeResult"
 >;
 
-// 고르기 간선. 시작점은 @if의 조건 식이고 label은 LABEL_THEN이나 LABEL_ELSE다. `@if (c) { ${x} }`면
-// `[c] --(then)--> [x]`이고, flush의 pull은 c의 값이 then과 맞을 때만 x를 평가한다.
+// 고르기 간선. 식 노드 -> 블록 노드. 시작점은 @if의 조건 식이고 끝점은 then이나 else 가지의 블록 노드, label은
+// LABEL_THEN이나 LABEL_ELSE다. `@if (c) { ${x} }`면 `[c] --(then)--> [then 블록 노드] --observer--> [x]`이고, flush의
+// pull은 c의 값이 then과 맞을 때만 x를 평가한다.
 export const EDGE_CHOOSE = 0;
-// 값 입력 간선. label은 끝점 식에서 이 입력이 들어가는 입력 자리다.
+// 값 입력 간선. 식 노드 -> 식 노드. label은 끝점 식에서 이 입력이 들어가는 입력 자리다.
 export const EDGE_INPUT = 1;
-// 묶음 간선. 시작점은 개수 @for의 행 수 식이고 label은 행 번호 k다. flush의 pull은 k < 행 수일 때만 끝점을 평가한다.
+// 묶음 간선. 식 노드 -> 블록 노드. 시작점은 개수 @for의 행 수 식이고 끝점은 행 블록 노드, label은 행 번호 k다. flush의
+// pull은 k < 행 수일 때만 그 행 블록 노드가 observe하는 노드를 평가한다.
 export const EDGE_GROUP = 2;
-export type TEdgeKind = typeof EDGE_CHOOSE | typeof EDGE_INPUT | typeof EDGE_GROUP;
+// observer 간선. 블록 노드 -> 식 노드. 블록이 식의 값을 그래프 밖(DOM, 가지 전환)에서 사용한다는 뜻이다. label은 늘 0이다.
+// 노드를 평가할지는 그 노드를 observe하는 블록 노드가 평가 대상인지로 정한다(request).
+export const EDGE_OBSERVE = 3;
+// own 간선. 블록 노드 -> 블록 노드. 부모 블록이 자식 블록을 소유한다는 뜻이고, 블록끼리는 이 간선으로 트리를 이룬다.
+// label은 늘 0이다. 부모의 outgoing이 자식 목록이고 그 순서가 DOM에 붙이는 순서다 - 가지 블록 노드는 그 안의 @if와
+// @for 블록 노드, @if 블록 노드는 [then, else], @for 블록 노드는 회차 순서다. root 블록 노드는 들어오는 own 간선이 없다.
+export const EDGE_OWN = 4;
+export type TEdgeKind =
+  | typeof EDGE_CHOOSE
+  | typeof EDGE_INPUT
+  | typeof EDGE_GROUP
+  | typeof EDGE_OBSERVE
+  | typeof EDGE_OWN;
 
 // 고르기 간선의 label. then은 조건이 truthy일 때, else는 falsy일 때 끝점을 평가한다.
 export const LABEL_THEN = 0;
@@ -65,17 +81,14 @@ export class RuntimeGraph {
   // incoming[kind][node]은 [시작점, label, 시작점, label, ...], outgoing[kind][node]은 [끝점, label, 끝점, label, ...]이다.
   // 간선이 없는 노드는 undefined다.
   //   0 -> 1 (label 7), 2 -> 1 (label 8)이면 incoming[kind][1] = [0, 7, 2, 8], outgoing[kind][0] = [1, 7]
-  private incoming: Array<Array<number[] | undefined>> = [[], [], []];
-  private outgoing: Array<Array<number[] | undefined>> = [[], [], []];
+  private incoming: Array<Array<number[] | undefined>> = [[], [], [], [], []];
+  private outgoing: Array<Array<number[] | undefined>> = [[], [], [], [], []];
   // 노드 번호로 인덱싱한다. 한 번도 표시하지 않은 노드는 undefined다.
   private stale: boolean[] = [];
   // 노드 번호로 인덱싱한다. 설정하지 않은 노드는 undefined다.
   private activeEdges: number[] = [];
   // 노드 번호로 인덱싱한다. 한 번도 설정하지 않은 노드는 undefined다.
   private values: unknown[] = [];
-  // 노드 번호로 인덱싱한다. 노드의 값을 그래프 밖으로 꺼내 쓰는 쪽(observer) 수다. 지금 observer는 식 인스턴스를 든
-  // 가지(DOM)다. 한 번도 더하지 않은 노드는 undefined다.
-  private observerCounts: number[] = [];
   // leaf 간선. 시작점은 그래프 노드가 아니라 store의 leafIndex다. leafIncoming[node]은 자리 순서의 leafIndex이고 -1인
   // 자리는 간선이 없다. 한 번도 설정하지 않은 노드는 undefined다. leafOutgoing[leafIndex]은 그 leaf를 읽는 노드다 -
   // 읽는 노드가 하나뿐인 leaf가 대부분이라 하나면 번호 그대로, 둘째가 들어오면 Set으로 바꾼다. 한 노드가 같은 leaf를
@@ -120,7 +133,7 @@ export class RuntimeGraph {
   };
 
   // 식 인스턴스를 만들어 노드로 더한다. 공유 표에 올리지 않는다 - 행마다 값이 달라 공유할 것이 없는 식을 VM이 실을 때
-  // 호출한다. 아직 observer도 값 입력으로 읽는 노드도 없다 - 붙드는 쪽이 addObserver나 값 입력 간선의 addEdge를
+  // 호출한다. 아직 observer도 값 입력으로 읽는 노드도 없다 - 붙드는 쪽이 observer 간선이나 값 입력 간선의 addEdge를
   // 호출한다. 노드 종류를 기록하고 낡음 표시를 켠 뒤, 셀 때마다 읽는 입력(계산 식의 입력, 삼항의 cond)을 연결한다.
   // 삼항의 갈래는 고를 때 연결한다(chooseBranch). 세지 않는다 - 처음 요청할 때 센다.
   createNode = (globalExprIndex: number, pairs: TScope, scopeUid: number): number => {
@@ -152,13 +165,35 @@ export class RuntimeGraph {
     addToList(this.incoming[kind], endNode, startNode, label);
   };
 
-  // 양 끝, 종류, label이 같은 간선 하나를 지운다. 값 입력 간선이면 시작점을 읽는 쪽이 하나 줄었으므로 시작점을
-  // freeIfUnheld로 반납한다.
+  // 양 끝, 종류, label이 같은 간선 하나를 지운다. 값 입력 간선이면 시작점을 읽는 쪽이, observer 간선이면 끝점을
+  // observe하는 쪽이 하나 줄었으므로 그 노드를 freeIfUnheld로 반납한다.
   removeEdge = (startNode: number, endNode: number, kind: TEdgeKind, label: number): void => {
     removeFromList(this.incoming[kind], endNode, startNode, label);
     removeFromList(this.outgoing[kind], startNode, endNode, label);
     if (kind === EDGE_INPUT) {
       this.freeIfUnheld(startNode);
+    } else if (kind === EDGE_OBSERVE) {
+      this.freeIfUnheld(endNode);
+    }
+  };
+
+  // 블록 노드를 지운다. observe하던 노드로 가는 observer 간선을 모두 지워, 다른 observer도 값 입력으로 읽는 노드도
+  // 없는 노드를 반납한다. 블록 노드로 들어오는 고르기, 묶음, own 간선도 지운다. 자식 블록 노드는 호출자가 먼저 지운다.
+  removeBlockNode = (blockNode: number): void => {
+    // removeEdge가 이 목록에서 간선을 하나씩 빼므로, 지울 때마다 목록을 다시 읽어 끝 간선부터 지운다.
+    let observed = this.outgoing[EDGE_OBSERVE][blockNode];
+    while (observed !== undefined) {
+      const last = observed.length - 2;
+      this.removeEdge(blockNode, observed[last], EDGE_OBSERVE, observed[last + 1]);
+      observed = this.outgoing[EDGE_OBSERVE][blockNode];
+    }
+    for (const kind of [EDGE_CHOOSE, EDGE_GROUP, EDGE_OWN] as const) {
+      let incoming = this.incoming[kind][blockNode];
+      while (incoming !== undefined) {
+        const last = incoming.length - 2;
+        this.removeEdge(incoming[last], blockNode, kind, incoming[last + 1]);
+        incoming = this.incoming[kind][blockNode];
+      }
     }
   };
 
@@ -245,7 +280,7 @@ export class RuntimeGraph {
     let failed = false;
     let firstError: unknown;
     for (const node of marked) {
-      if (this.observerCountOf(node) === 0) {
+      if (this.incoming[EDGE_OBSERVE][node] === undefined) {
         continue;
       }
       try {
@@ -309,30 +344,14 @@ export class RuntimeGraph {
     this.values[node] = value;
   };
 
-  // observer가 노드를 볼 때 하나 더하고 놓을 때 하나 뺀다. 노드 번호를 반납할 때는 observer가 모두 놓아 0이라, 번호를
-  // 재사용한 노드가 옛 수를 물려받지 않는다.
-  //
-  // 더한 뒤 노드를 요청해(낡았으면 센다) 그 값을 돌려준다. throw하면 더한 observer를 놓고(removeObserver) 다시 throw한다 -
-  // 다른 붙든 쪽이 없으면 노드가 반납된다. VM이 가지에 식을 실을 때 호출한다. 값이 바뀌어 changedNodes에 든 노드는 그
-  // 가지가 붙을 때 VM의 recountPending이 결과 leaf에 기록한다.
-  addObserver = (node: number): unknown => {
-    this.observerCounts[node] = this.observerCountOf(node) + 1;
-    try {
-      this.request(node);
-    } catch (error) {
-      this.removeObserver(node);
-      throw error;
+  // 노드가 낡았으면 평가 대상인지 보지 않고 평가해, 노드의 최신 값을 돌려준다. VM이 가지를 만들 때 보간에 넣을 값을
+  // 받으려고 호출한다 - 만드는 가지는 곧 보일 가지라 값이 꼭 있어야 한다. 평가하다 throw하면 그대로 throw한다.
+  freshValueOf = (node: number): unknown => {
+    if (this.isStale(node)) {
+      this.recount(node);
     }
     return this.values[node];
   };
-
-  // 하나 빼고, 값 입력으로 읽는 노드도 없으면 반납한다(freeIfUnheld).
-  removeObserver = (node: number): void => {
-    this.observerCounts[node]--;
-    this.freeIfUnheld(node);
-  };
-
-  observerCountOf = (node: number): number => this.observerCounts[node] ?? 0;
 
   // observer도 값 입력으로 읽는 노드도 없으면 노드를 반납한다. 낡음 표시, 바뀐 leaf 자리 비트, 활성 간선, 노드 값,
   // leaf 간선을 지우고 식 인스턴스를 반납한 뒤(free), 들어오는 값 입력 간선을 놓는다. 그 시작점도 읽는 쪽이 없으면 removeEdge가 함께 반납한다. 입력을
@@ -341,7 +360,7 @@ export class RuntimeGraph {
   // 쉬는 동안 낡음 표시가 남은 채 반납될 수 있고, 삼항은 활성 간선을 좁혀 두었다. 번호를 재사용한 새 노드가 물려받지
   // 않게 둘 다 되돌린다. 노드 값도 지워 반납한 값을 붙들지 않는다.
   freeIfUnheld = (node: number): void => {
-    if (this.observerCountOf(node) > 0 || this.outgoing[EDGE_INPUT][node] !== undefined) {
+    if (this.incoming[EDGE_OBSERVE][node] !== undefined || this.outgoing[EDGE_INPUT][node] !== undefined) {
       return;
     }
     this.clearStale(node);
@@ -405,31 +424,50 @@ export class RuntimeGraph {
     }
   };
 
-  // 노드가 평가 대상이면 true를 돌려준다. 들어오는 고르기 간선이나 묶음 간선이 있으면 시작점을 먼저 요청하고,
-  // 시작점이 평가 대상이면서 그 값이 label과 맞는 간선이 하나라도 있어야 평가 대상이다. 평가 대상이고 낡았으면
-  // 다시 센다(recount). 평가 대상이 아니면 낡음 표시를 그대로 둔다 - 나중에 조건이 맞을 때 그 표시로 센다.
+  // 노드가 평가 대상이면 true를 돌려준다. 평가 대상이고 낡았으면 평가한다(recount). 평가 대상이 아니면 평가하지 않고
+  // 낡음 표시를 그대로 둔다 - 나중에 평가 대상이 될 때 그 표시로 평가한다. 값은 valueOf로 읽는다.
   //
-  // 시작점이 평가 대상인지까지 보는 이유는 겹친 @if다. `[c1] --(then)--> [c2] --(then)--> [x]`에서 c1이 false면 c2는
-  // 세지 않아 노드 값이 낡았다. 그 낡은 값이 then과 맞아도 x를 세면 안 된다.
-  //
-  // @if 가지나 개수 @for의 행 가지는 노드의 observer가 될 때 간선 하나를 함께 건다. 두 종류의 간선 수를 합해
-  // observer 수보다 작으면 조건 없이 보는 observer가 있다는 뜻이라 간선을 보지 않고 평가 대상이다.
+  // 노드를 observe하는 블록 노드가 있으면 그중 하나라도 평가 대상이어야 평가 대상이다(isBlockNodeActive). observer
+  // 간선이 없는 노드는 값 입력으로만 읽혀, 읽는 노드가 평가할 때만 요청하므로 늘 평가 대상이다.
   request = (node: number): boolean => {
-    const chooseIncoming = this.incoming[EDGE_CHOOSE][node];
-    const groupIncoming = this.incoming[EDGE_GROUP][node];
-    const edgeCount = ((chooseIncoming?.length ?? 0) + (groupIncoming?.length ?? 0)) / 2;
-    if (
-      edgeCount > 0 &&
-      edgeCount === this.observerCountOf(node) &&
-      !this.someEdgeChooses(chooseIncoming) &&
-      !this.someRowInCount(groupIncoming)
-    ) {
+    const observers = this.incoming[EDGE_OBSERVE][node];
+    if (observers !== undefined && !this.someBlockNodeActive(observers)) {
       return false;
     }
     if (this.isStale(node)) {
       this.recount(node);
     }
     return true;
+  };
+
+  // observers는 observer 간선의 [블록 노드, 0, ...]다.
+  private someBlockNodeActive = (observers: readonly number[]): boolean => {
+    for (let i = 0; i < observers.length; i += 2) {
+      if (this.isBlockNodeActive(observers[i])) {
+        return true;
+      }
+    }
+    return false;
+  };
+
+  // 블록 노드가 평가 대상인가. 들어오는 고르기 간선이 있으면 시작점이 평가 대상이면서 그 값이 label과 맞는 간선이,
+  // 묶음 간선이 있으면 행 번호가 행 수보다 작은 간선이 하나라도 있어야 한다. 둘 다 없으면(root, @if와 @for 블록 노드,
+  // 배열 @for의 행, 조건이 식이 아닌 @if의 가지) own 간선으로 부모 블록 노드를 따르고, 부모가 없으면(root) 평가 대상이다.
+  //
+  // 고르기 간선이 있으면 부모로 올라가지 않는다. 시작점인 조건 식을 요청하면 그 조건 식을 observe하는 부모 쪽 블록
+  // 노드가 판정된다. 시작점이 평가 대상인지까지 보는 이유는 겹친 @if다. `@if (c1) { @if (c2) { ${x} } }`에서 c1이
+  // false면 c2는 평가하지 않아 값이 낡았다. 그 낡은 값이 then과 맞아도 x를 평가하면 안 된다.
+  private isBlockNodeActive = (blockNode: number): boolean => {
+    const chooseIncoming = this.incoming[EDGE_CHOOSE][blockNode];
+    if (chooseIncoming !== undefined) {
+      return this.someEdgeChooses(chooseIncoming);
+    }
+    const groupIncoming = this.incoming[EDGE_GROUP][blockNode];
+    if (groupIncoming !== undefined) {
+      return this.someRowInCount(groupIncoming);
+    }
+    const ownIncoming = this.incoming[EDGE_OWN][blockNode];
+    return ownIncoming === undefined || this.isBlockNodeActive(ownIncoming[0]);
   };
 
   // 낡음 표시와 바뀐 leaf 자리 비트를 지우고 노드를 세어 값을 기록한다. 세기 전에 지워, throw해도 다음 flush로 남지
@@ -604,7 +642,6 @@ export class RuntimeGraph {
     this.stale.length = 0;
     this.activeEdges.length = 0;
     this.values.length = 0;
-    this.observerCounts.length = 0;
     this.leafIncoming.length = 0;
     this.leafOutgoing.length = 0;
     this.changedLeafPositions.length = 0;

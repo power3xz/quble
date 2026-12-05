@@ -8,16 +8,17 @@ import { test } from "node:test";
 import { EXPR_ADD, EXPR_LOAD_VAR } from "./expr-opcode.ts";
 import { STORE } from "./scope.ts";
 import { vmOf } from "./test-helpers/expr-vm.ts";
+import { ACTIVE_BLOCK_NODE, observe } from "./test-helpers/observe.ts";
 import type { VM } from "./vm.ts";
 
 const load = (slot: number) => [EXPR_LOAD_VAR, slot, 0];
 const ADD = new Uint8Array([...load(0), ...load(1), EXPR_ADD]);
 
-// 식 인스턴스를 만들어 가지가 든 것처럼 observer를 더하고(처음 센다), 센 값을 결과 leaf에 넣고 연결한다(VM의
-// addExprInstance, allocResultLeaf와 같다).
+// 식 인스턴스를 만들어 가지 블록이 observe하는 것처럼 observer 간선을 걸고(처음 평가한다), 평가한 값을 결과 leaf에
+// 넣고 연결한다(VM의 addExprInstance, allocResultLeaf와 같다).
 const build = (vm: VM, globalExprIndex: number, pairs: number[], resultLeaf: number) => {
   const exprInstanceIndex = vm.graph.createNode(globalExprIndex, pairs, 0);
-  vm.store.write(resultLeaf, vm.graph.addObserver(exprInstanceIndex));
+  vm.store.write(resultLeaf, observe(vm.graph, ACTIVE_BLOCK_NODE, exprInstanceIndex));
   vm.exprInstancePool.bindResultLeaf(exprInstanceIndex, resultLeaf);
   return exprInstanceIndex;
 };

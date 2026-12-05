@@ -14,7 +14,17 @@ import {
   THEN_POSITION,
   type TNodeKind,
 } from "./expr-layer.ts";
-import { EDGE_CHOOSE, EDGE_GROUP, EDGE_INPUT, LABEL_ELSE, LABEL_THEN, RuntimeGraph } from "./runtime-graph.ts";
+import {
+  EDGE_CHOOSE,
+  EDGE_GROUP,
+  EDGE_INPUT,
+  EDGE_OBSERVE,
+  EDGE_OWN,
+  LABEL_ELSE,
+  LABEL_THEN,
+  RuntimeGraph,
+} from "./runtime-graph.ts";
+import { observe, unobserve } from "./test-helpers/observe.ts";
 
 // 가짜 풀이 식 번호(globalExprIndex)마다 내는 것. 모두 생략할 수 있다.
 type TFakeExpr = {
@@ -122,6 +132,15 @@ const graphOf = (fakeExprs: Record<number, TFakeExpr> = {}) => {
 // 이 파일의 노드는 모두 scope 하나에 있다.
 const SCOPE_UID = 0;
 
+// root 블록 노드. 들어오는 own 간선이 없다. 블록 노드 번호는 식 노드 번호와 공간이 따로라 식 노드 0과 겹치지 않는다.
+const ROOT_BLOCK_NODE = 0;
+// 평가 대상 테스트가 더하는 블록 노드.
+const THEN_BLOCK_NODE = 1;
+const INNER_THEN_BLOCK_NODE = 2;
+const FOR_BLOCK_NODE = 3;
+const ROW_BLOCK_NODE = 4;
+const NEXT_ROW_BLOCK_NODE = 5;
+
 test("간선을 더하면 끝점의 incoming에 [시작점, label], 시작점의 outgoing에 [끝점, label]이 든다", () => {
   const { graph } = graphOf();
   graph.addEdge(0, 1, EDGE_CHOOSE, LABEL_THEN);
@@ -164,7 +183,7 @@ test("종류가 다른 간선은 목록이 따로라, 양 끝과 label이 같아
   const { graph } = graphOf();
   graph.addEdge(0, 1, EDGE_GROUP, 0);
   graph.addEdge(0, 1, EDGE_INPUT, 0);
-  graph.addObserver(0);
+  observe(graph, ROOT_BLOCK_NODE, 0);
   assert.deepEqual(graph.incomingOf(1, EDGE_GROUP), [0, 0]);
   assert.deepEqual(graph.incomingOf(1, EDGE_INPUT), [0, 0]);
 
@@ -346,35 +365,36 @@ test("clear하면 노드 값도 없어진다", () => {
   assert.equal(graph.valueOf(1), undefined);
 });
 
-test("observer 수는 더하고 뺀 만큼이고, 한 번도 더하지 않은 노드는 0이다", () => {
+test("observer 간선은 블록 노드의 outgoing과 노드의 incoming에 들고, 같은 블록 노드가 두 번 걸면 지운 만큼만 빠진다", () => {
   const { graph } = graphOf();
 
-  graph.addObserver(1);
-  graph.addObserver(1);
-  graph.removeObserver(1);
+  observe(graph, ROOT_BLOCK_NODE, 1);
+  observe(graph, ROOT_BLOCK_NODE, 1);
+  unobserve(graph, ROOT_BLOCK_NODE, 1);
 
-  assert.equal(graph.observerCountOf(1), 1);
-  assert.equal(graph.observerCountOf(0), 0);
+  assert.deepEqual(graph.incomingOf(1, EDGE_OBSERVE), [ROOT_BLOCK_NODE, 0]);
+  assert.deepEqual(graph.outgoingOf(ROOT_BLOCK_NODE, EDGE_OBSERVE), [1, 0]);
+  assert.equal(graph.incomingOf(0, EDGE_OBSERVE), undefined);
 });
 
-test("observer가 0이 되고 값 입력으로 읽는 노드도 없으면 반납한다", () => {
+test("observer 간선이 모두 없어지고 값 입력으로 읽는 노드도 없으면 반납한다", () => {
   const { graph, freed } = graphOf();
-  graph.addObserver(0);
-  graph.addObserver(0);
+  observe(graph, ROOT_BLOCK_NODE, 0);
+  observe(graph, ROOT_BLOCK_NODE, 0);
 
-  graph.removeObserver(0);
+  unobserve(graph, ROOT_BLOCK_NODE, 0);
   assert.deepEqual(freed, [], "observer가 남아 있으면 반납하지 않는다");
-  graph.removeObserver(0);
+  unobserve(graph, ROOT_BLOCK_NODE, 0);
 
   assert.deepEqual(freed, [0]);
 });
 
-test("값 입력으로 읽는 노드가 있으면 observer가 0이어도 반납하지 않고, 그 간선을 지우면 반납한다", () => {
+test("값 입력으로 읽는 노드가 있으면 observer 간선이 없어도 반납하지 않고, 그 값 입력 간선을 지우면 반납한다", () => {
   const { graph, freed } = graphOf();
-  graph.addObserver(0);
+  observe(graph, ROOT_BLOCK_NODE, 0);
   graph.addEdge(0, 1, EDGE_INPUT, 0);
 
-  graph.removeObserver(0);
+  unobserve(graph, ROOT_BLOCK_NODE, 0);
   assert.deepEqual(freed, []);
   graph.removeEdge(0, 1, EDGE_INPUT, 0);
 
@@ -396,9 +416,9 @@ test("노드를 반납하면 들어오는 값 입력 간선을 놓아, 다른 �
   graph.addEdge(0, 2, EDGE_INPUT, 0);
   graph.addEdge(1, 2, EDGE_INPUT, 1);
   graph.addEdge(1, 3, EDGE_INPUT, 0);
-  graph.addObserver(2);
+  observe(graph, ROOT_BLOCK_NODE, 2);
 
-  graph.removeObserver(2);
+  unobserve(graph, ROOT_BLOCK_NODE, 2);
 
   assert.deepEqual(freed, [2, 0]);
   assert.equal(graph.incomingOf(2, EDGE_INPUT), undefined);
@@ -407,26 +427,26 @@ test("노드를 반납하면 들어오는 값 입력 간선을 놓아, 다른 �
 
 test("반납한 노드는 낡음 표시, 노드 값, 활성 간선 설정을 물려주지 않는다", () => {
   const { graph } = graphOf();
-  graph.addObserver(0);
+  observe(graph, ROOT_BLOCK_NODE, 0);
   graph.markStale(0);
   graph.setValue(0, "a");
   graph.setActiveEdges(0, 0b01);
 
-  graph.removeObserver(0);
+  unobserve(graph, ROOT_BLOCK_NODE, 0);
 
   assert.equal(graph.isStale(0), false);
   assert.equal(graph.valueOf(0), undefined);
   assert.equal(graph.isEdgeActive(0, 1), true);
 });
 
-test("clear하면 observer 수도 0이 된다", () => {
+test("clear하면 observer 간선도 없어진다", () => {
   const { graph } = graphOf();
-  graph.addObserver(1);
-  assert.equal(graph.observerCountOf(1), 1);
+  observe(graph, ROOT_BLOCK_NODE, 1);
+  assert.deepEqual(graph.incomingOf(1, EDGE_OBSERVE), [ROOT_BLOCK_NODE, 0]);
 
   graph.clear();
 
-  assert.equal(graph.observerCountOf(1), 0);
+  assert.equal(graph.incomingOf(1, EDGE_OBSERVE), undefined);
 });
 
 test("clear하면 모든 종류의 간선이 없어진다", () => {
@@ -480,7 +500,7 @@ test("createNode는 세지 않고 낡음 표시를 켜며, 계산 식의 입력�
 // 바뀐 자리를 넘긴다.
 test("낡은 노드를 요청하면 세어 값을 기록하고 낡음 표시를 지우며, 낡지 않은 노드는 세지 않는다", () => {
   const { graph, evaluated } = graphOf({ 0: { value: "a" } });
-  graph.addObserver(0);
+  observe(graph, ROOT_BLOCK_NODE, 0);
   graph.markStale(0);
 
   assert.equal(graph.request(0), true);
@@ -514,28 +534,46 @@ test("같은 leaf를 읽는 노드가 둘이면 Set으로 든다", () => {
   assert.deepEqual(graph.leafReadersOf(5), new Set([first, second]));
 });
 
-test("addObserver는 낡은 노드를 세어 그 값을 돌려준다", () => {
+test("freshValueOf는 낡은 노드를 평가해 그 값을 돌려주고, 낡지 않은 노드는 평가하지 않는다", () => {
   const { graph, evaluated } = graphOf({ 0: { value: "a" } });
   const node = graph.createNode(0, [], SCOPE_UID);
 
-  assert.equal(graph.addObserver(node), "a");
+  assert.equal(graph.freshValueOf(node), "a");
+  assert.equal(graph.freshValueOf(node), "a");
   assert.deepEqual(evaluated, [node]);
 });
 
-test("addObserver에서 세다가 throw하면 observer를 놓고 노드를 반납한 뒤 다시 throw한다", () => {
+test("freshValueOf에서 평가하다 throw하면, observer 간선을 지워 노드를 반납할 수 있다", () => {
+  // VM은 가지를 만들다 throw하면 건 observer 간선을 지운다.
   const { graph, freed } = graphOf({ 0: { throws: true } });
   const node = graph.createNode(0, [], SCOPE_UID);
+  graph.addEdge(ROOT_BLOCK_NODE, node, EDGE_OBSERVE, 0);
 
-  assert.throws(() => graph.addObserver(node), /오류/);
+  assert.throws(() => graph.freshValueOf(node), /오류/);
+  unobserve(graph, ROOT_BLOCK_NODE, node);
 
-  assert.equal(graph.observerCountOf(node), 0);
+  assert.equal(graph.incomingOf(node, EDGE_OBSERVE), undefined);
   assert.deepEqual(freed, [node]);
+});
+
+test("freshValueOf는 observe하는 블록 노드가 평가 대상이 아니어도 낡은 노드를 평가한다", () => {
+  // `@if (c) { ${x} }`에서 c(0)가 false인데 then 블록 노드가 x(1)를 observe한다. 가지를 만들 때는 값이 있어야 한다.
+  const { graph, evaluated } = graphOf({ 1: { value: "x" } });
+  observe(graph, ROOT_BLOCK_NODE, 0);
+  graph.setValue(0, false);
+  graph.addEdge(ROOT_BLOCK_NODE, THEN_BLOCK_NODE, EDGE_OWN, 0);
+  graph.addEdge(0, THEN_BLOCK_NODE, EDGE_CHOOSE, LABEL_THEN);
+  graph.addEdge(THEN_BLOCK_NODE, 1, EDGE_OBSERVE, 0);
+  graph.markStale(1);
+
+  assert.equal(graph.freshValueOf(1), "x");
+  assert.deepEqual(evaluated, [1]);
 });
 
 test("바뀐 leaf를 읽는 자리의 비트를 켜고, 다시 셀 때 그 비트를 reevaluate에 넘기고 지운다", () => {
   const { graph, reevaluated } = graphOf({ 0: { leaves: [5, 6, 5] } });
   const node = graph.createNode(0, [], SCOPE_UID);
-  graph.addObserver(node);
+  observe(graph, ROOT_BLOCK_NODE, node);
 
   graph.markLeafChanged(5);
   assert.equal(graph.changedLeafPositionsOf(node), 0b101);
@@ -550,7 +588,7 @@ test("다시 센 계산 식이 읽은 leaf가 바뀐 자리만 leaf 간선을 �
   const fakeExprs: Record<number, TFakeExpr> = { 0: { leaves: [5, 6, 5] } };
   const { graph } = graphOf(fakeExprs);
   const node = graph.createNode(0, [], SCOPE_UID);
-  graph.addObserver(node);
+  observe(graph, ROOT_BLOCK_NODE, node);
 
   fakeExprs[0].rereadLeaves = [0, 7];
   graph.markLeafChanged(6);
@@ -569,9 +607,9 @@ test("다시 센 계산 식이 읽은 leaf가 바뀐 자리만 leaf 간선을 �
 test("노드를 반납하면 leaf 간선도 지운다", () => {
   const { graph } = graphOf({ 0: { leaves: [5, 6] } });
   const node = graph.createNode(0, [], SCOPE_UID);
-  graph.addObserver(node);
+  observe(graph, ROOT_BLOCK_NODE, node);
 
-  graph.removeObserver(node);
+  unobserve(graph, ROOT_BLOCK_NODE, node);
 
   assert.equal(graph.leafEdgesOf(node), undefined);
   assert.equal(graph.leafReadersOf(5), undefined);
@@ -585,8 +623,8 @@ test("recountMarked는 observer가 있는 표시 노드만 세고, throw해도 �
   const failing = graph.createNode(0, [], SCOPE_UID);
   const other = graph.createNode(1, [], SCOPE_UID);
   const unobserved = graph.createNode(2, [], SCOPE_UID);
-  graph.addObserver(failing);
-  graph.addObserver(other);
+  observe(graph, ROOT_BLOCK_NODE, failing);
+  observe(graph, ROOT_BLOCK_NODE, other);
   graph.request(unobserved);
   evaluated.length = 0;
   fakeExprs[0].throws = true;
@@ -630,13 +668,13 @@ test("값이 바뀐 노드를 반납하면 changedNodes에서 뺀다", () => {
   const fakeExprs: Record<number, TFakeExpr> = { 0: { value: 1 } };
   const { graph } = graphOf(fakeExprs);
   const node = graph.createNode(0, [], SCOPE_UID);
-  graph.addObserver(node);
+  observe(graph, ROOT_BLOCK_NODE, node);
   fakeExprs[0].value = 2;
   graph.markStale(node);
   graph.request(node);
   assert.deepEqual(graph.changedNodes, [node]);
 
-  graph.removeObserver(node);
+  unobserve(graph, ROOT_BLOCK_NODE, node);
 
   assert.deepEqual(graph.changedNodes, []);
 });
@@ -648,7 +686,7 @@ test("계산 식을 셀 때 입력 노드를 요청해 그 값을 입력 자리�
   const calc = graph.createNode(1, [], SCOPE_UID);
   const [input] = graph.incomingOf(calc, EDGE_INPUT) as number[];
 
-  graph.addObserver(calc);
+  observe(graph, ROOT_BLOCK_NODE, calc);
   assert.deepEqual(evaluated, [input, calc], "입력을 먼저 센다");
   assert.deepEqual(inputValues[calc], ["a"]);
 
@@ -734,13 +772,16 @@ test("삼항 노드가 고른 갈래의 식을 세다 throw하면 연결을 지�
   assert.equal(freed.length, 1);
 });
 
-// 평가 대상 - 들어오는 고르기 간선과 묶음 간선의 시작점 값으로 끝점을 셀지 정한다.
-test("고르기 간선의 시작점을 먼저 세고, 그 값이 label과 맞으면 끝점을 센다", () => {
-  // `@if (c) { ${x} }` - [c(0)] --(then)--> [x(1)]. c는 root 가지가 든다.
+// 평가 대상 - 노드를 observe하는 블록 노드 중 하나라도 평가 대상이어야 평가한다. 블록 노드는 들어오는 고르기 간선과
+// 묶음 간선의 시작점 값으로 정하고, 그 간선이 없으면 부모 블록 노드를 따른다. 테스트는 observer 간선을 addEdge로만
+// 걸어, 걸 때 평가하지 않게 한다.
+test("고르기 간선의 시작점을 먼저 평가하고, 그 값이 label과 맞으면 그 블록 노드가 observe하는 노드를 평가한다", () => {
+  // `@if (c) { ${x} }` - root 블록 노드가 c(0)를 observe하고, [c] --(then)--> [then 블록 노드] --observer--> [x(1)].
   const { graph, evaluated } = graphOf({ 0: { value: true }, 1: { value: "x" } });
-  graph.addObserver(0);
-  graph.addObserver(1);
-  graph.addEdge(0, 1, EDGE_CHOOSE, LABEL_THEN);
+  graph.addEdge(ROOT_BLOCK_NODE, 0, EDGE_OBSERVE, 0);
+  graph.addEdge(ROOT_BLOCK_NODE, THEN_BLOCK_NODE, EDGE_OWN, 0);
+  graph.addEdge(0, THEN_BLOCK_NODE, EDGE_CHOOSE, LABEL_THEN);
+  graph.addEdge(THEN_BLOCK_NODE, 1, EDGE_OBSERVE, 0);
   graph.markStale(0);
   graph.markStale(1);
 
@@ -748,14 +789,17 @@ test("고르기 간선의 시작점을 먼저 세고, 그 값이 label과 맞으
   assert.deepEqual(evaluated, [0, 1]);
 });
 
-test("겹친 @if에서 바깥 조건이 고르지 않으면 안쪽 조건의 낡은 값이 맞아도 끝점을 세지 않는다", () => {
-  // [c1(0)] --(then)--> [c2(1)] --(then)--> [x(2)]. c1은 false로 셌고, c2는 낡았는데 지난 값이 true다.
+test("겹친 @if에서 바깥 조건이 고르지 않으면 안쪽 조건의 낡은 값이 맞아도 안쪽 블록 노드가 observe하는 노드를 평가하지 않는다", () => {
+  // `@if (c1) { @if (c2) { ${x} } }` - root 블록 노드가 c1(0)를, 바깥 then 블록 노드가 c2(1)를, 안쪽 then 블록
+  // 노드가 x(2)를 observe한다. c1은 false로 평가했고, c2는 낡았는데 지난 값이 true다.
   const { graph, evaluated } = graphOf();
-  graph.addObserver(0);
-  graph.addObserver(1);
-  graph.addEdge(0, 1, EDGE_CHOOSE, LABEL_THEN);
-  graph.addObserver(2);
-  graph.addEdge(1, 2, EDGE_CHOOSE, LABEL_THEN);
+  graph.addEdge(ROOT_BLOCK_NODE, 0, EDGE_OBSERVE, 0);
+  graph.addEdge(ROOT_BLOCK_NODE, THEN_BLOCK_NODE, EDGE_OWN, 0);
+  graph.addEdge(0, THEN_BLOCK_NODE, EDGE_CHOOSE, LABEL_THEN);
+  graph.addEdge(THEN_BLOCK_NODE, 1, EDGE_OBSERVE, 0);
+  graph.addEdge(THEN_BLOCK_NODE, INNER_THEN_BLOCK_NODE, EDGE_OWN, 0);
+  graph.addEdge(1, INNER_THEN_BLOCK_NODE, EDGE_CHOOSE, LABEL_THEN);
+  graph.addEdge(INNER_THEN_BLOCK_NODE, 2, EDGE_OBSERVE, 0);
   graph.setValue(0, false);
   graph.setValue(1, true);
   graph.markStale(1);
@@ -767,15 +811,19 @@ test("겹친 @if에서 바깥 조건이 고르지 않으면 안쪽 조건의 낡
   assert.equal(graph.isStale(2), true);
 });
 
-test("묶음 간선은 행 번호가 행 수보다 작을 때만 끝점을 센다", () => {
-  // 행 수 노드(0)의 값이 2다. 행 1의 노드(1)는 세고, 행 2의 노드(2)는 세지 않는다.
+test("묶음 간선은 행 번호가 행 수보다 작을 때만 그 행 블록 노드가 observe하는 노드를 평가한다", () => {
+  // 개수 @for - root 블록 노드가 행 수 노드(0)를 observe하고 그 값이 2다. 행 1 블록 노드가 노드 1을, 행 2 블록
+  // 노드가 노드 2를 observe한다. 노드 1은 평가하고, 노드 2는 평가하지 않는다.
   const { graph, evaluated } = graphOf({ 1: { value: "row1" }, 2: { value: "row2" } });
-  graph.addObserver(0);
+  graph.addEdge(ROOT_BLOCK_NODE, 0, EDGE_OBSERVE, 0);
   graph.setValue(0, 2);
-  graph.addObserver(1);
-  graph.addEdge(0, 1, EDGE_GROUP, 1);
-  graph.addObserver(2);
-  graph.addEdge(0, 2, EDGE_GROUP, 2);
+  graph.addEdge(ROOT_BLOCK_NODE, FOR_BLOCK_NODE, EDGE_OWN, 0);
+  graph.addEdge(FOR_BLOCK_NODE, ROW_BLOCK_NODE, EDGE_OWN, 0);
+  graph.addEdge(0, ROW_BLOCK_NODE, EDGE_GROUP, 1);
+  graph.addEdge(ROW_BLOCK_NODE, 1, EDGE_OBSERVE, 0);
+  graph.addEdge(FOR_BLOCK_NODE, NEXT_ROW_BLOCK_NODE, EDGE_OWN, 0);
+  graph.addEdge(0, NEXT_ROW_BLOCK_NODE, EDGE_GROUP, 2);
+  graph.addEdge(NEXT_ROW_BLOCK_NODE, 2, EDGE_OBSERVE, 0);
   graph.markStale(1);
   graph.markStale(2);
 
@@ -784,16 +832,63 @@ test("묶음 간선은 행 번호가 행 수보다 작을 때만 끝점을 센�
   assert.deepEqual(evaluated, [1]);
 });
 
-test("고르기 간선 없이 드는 observer가 있으면 조건과 상관없이 센다", () => {
-  // x(1)를 root 가지와 `@if (c) { ${x} }`의 then 가지가 함께 든다. observer 2, 고르기 간선 1. c(0)는 false다.
+test("고르기 간선도 묶음 간선도 없는 블록 노드는 부모 블록 노드를 따른다", () => {
+  // `@if (c) { @for (row of rows) { ${x} } }` - 배열 @for의 행 블록 노드는 그 간선이 없다. root 블록 노드가 c(0)를,
+  // 행 블록 노드가 x(1)를 observe한다. c가 false면 평가하지 않고, true가 되면 평가한다.
   const { graph, evaluated } = graphOf({ 1: { value: "x" } });
-  graph.addObserver(0);
+  graph.addEdge(ROOT_BLOCK_NODE, 0, EDGE_OBSERVE, 0);
   graph.setValue(0, false);
-  graph.addObserver(1);
-  graph.addObserver(1);
-  graph.addEdge(0, 1, EDGE_CHOOSE, LABEL_THEN);
+  graph.addEdge(ROOT_BLOCK_NODE, THEN_BLOCK_NODE, EDGE_OWN, 0);
+  graph.addEdge(0, THEN_BLOCK_NODE, EDGE_CHOOSE, LABEL_THEN);
+  graph.addEdge(THEN_BLOCK_NODE, FOR_BLOCK_NODE, EDGE_OWN, 0);
+  graph.addEdge(FOR_BLOCK_NODE, ROW_BLOCK_NODE, EDGE_OWN, 0);
+  graph.addEdge(ROW_BLOCK_NODE, 1, EDGE_OBSERVE, 0);
+  graph.markStale(1);
+
+  assert.equal(graph.request(1), false);
+  assert.deepEqual(evaluated, []);
+
+  graph.setValue(0, true);
+
+  assert.equal(graph.request(1), true);
+  assert.deepEqual(evaluated, [1]);
+});
+
+test("observe하는 블록 노드 중 하나라도 평가 대상이면 평가한다", () => {
+  // root 블록 노드와 `@if (c) { ${x} }`의 then 블록 노드가 함께 x(1)를 observe한다. root 블록 노드가 c(0)를
+  // observe하고 c는 false다.
+  const { graph, evaluated } = graphOf({ 1: { value: "x" } });
+  graph.addEdge(ROOT_BLOCK_NODE, 0, EDGE_OBSERVE, 0);
+  graph.setValue(0, false);
+  graph.addEdge(ROOT_BLOCK_NODE, THEN_BLOCK_NODE, EDGE_OWN, 0);
+  graph.addEdge(0, THEN_BLOCK_NODE, EDGE_CHOOSE, LABEL_THEN);
+  graph.addEdge(THEN_BLOCK_NODE, 1, EDGE_OBSERVE, 0);
+  graph.addEdge(ROOT_BLOCK_NODE, 1, EDGE_OBSERVE, 0);
   graph.markStale(1);
 
   assert.equal(graph.request(1), true);
   assert.deepEqual(evaluated, [1]);
+});
+
+test("removeBlockNode는 observe하던 노드를 다른 observer가 없을 때만 반납하고, 블록 노드로 들어오는 고르기, 묶음, own 간선도 지운다", () => {
+  // root 블록 노드가 c(0)를 observe하고, then 블록 노드와 행 블록 노드가 함께 x(1)를 observe한다.
+  const { graph, freed } = graphOf();
+  graph.addEdge(ROOT_BLOCK_NODE, 0, EDGE_OBSERVE, 0);
+  graph.addEdge(ROOT_BLOCK_NODE, THEN_BLOCK_NODE, EDGE_OWN, 0);
+  graph.addEdge(0, THEN_BLOCK_NODE, EDGE_CHOOSE, LABEL_THEN);
+  graph.addEdge(THEN_BLOCK_NODE, 1, EDGE_OBSERVE, 0);
+  graph.addEdge(ROOT_BLOCK_NODE, ROW_BLOCK_NODE, EDGE_OWN, 0);
+  graph.addEdge(ROW_BLOCK_NODE, 1, EDGE_OBSERVE, 0);
+  assert.deepEqual(graph.outgoingOf(0, EDGE_CHOOSE), [THEN_BLOCK_NODE, LABEL_THEN]);
+
+  graph.removeBlockNode(THEN_BLOCK_NODE);
+
+  assert.deepEqual(freed, [], "행 블록 노드가 아직 x를 observe한다");
+  assert.equal(graph.outgoingOf(THEN_BLOCK_NODE, EDGE_OBSERVE), undefined);
+  assert.equal(graph.outgoingOf(0, EDGE_CHOOSE), undefined);
+  assert.deepEqual(graph.outgoingOf(ROOT_BLOCK_NODE, EDGE_OWN), [ROW_BLOCK_NODE, 0], "부모의 own 간선에서 빠진다");
+
+  graph.removeBlockNode(ROW_BLOCK_NODE);
+
+  assert.deepEqual(freed, [1]);
 });

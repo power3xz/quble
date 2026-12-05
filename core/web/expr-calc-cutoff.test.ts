@@ -8,6 +8,7 @@ import { test } from "node:test";
 import { EXPR_ADD, EXPR_GT, EXPR_LOAD_INPUT, EXPR_LOAD_SMALL_INT, EXPR_LOAD_VAR, EXPR_MUL } from "./expr-opcode.ts";
 import { STORE } from "./scope.ts";
 import { vmOf } from "./test-helpers/expr-vm.ts";
+import { ACTIVE_BLOCK_NODE, observe } from "./test-helpers/observe.ts";
 
 // LOAD_VAR는 opcode, scope_index, offset이다. 이 파일은 scope 하나에 leaf 하나씩 두어 scope_index로 leaf를 고른다.
 const load = (scopeIndex: number) => [EXPR_LOAD_VAR, scopeIndex, 0];
@@ -39,7 +40,7 @@ const build = (calc: Uint8Array) => {
   );
   const { store, graph } = vm;
   const calcInstance = graph.createNode(1, PAIRS, SCOPE_UID);
-  store.write(RESULT, graph.addObserver(calcInstance));
+  store.write(RESULT, observe(graph, ACTIVE_BLOCK_NODE, calcInstance));
   vm.exprInstancePool.bindResultLeaf(calcInstance, RESULT);
 
   // 처음부터 세기(runFromScratch)와 부분 재평가(runPartial의 reevalExpr)가 모두 runExpr를 거친다.

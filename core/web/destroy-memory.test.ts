@@ -1,4 +1,4 @@
-// destroy의 메모리 반환 - 호출자가 인스턴스를 계속 들고 있어도 destroy가 떼어낸 노드와 region/branch 객체를
+// destroy의 메모리 반환 - 호출자가 인스턴스를 계속 들고 있어도 destroy가 떼어낸 노드와 블록 객체를
 // 놓아 GC가 거둘 수 있어야 한다. 같은 인스턴스에서 destroy 전후로 gc를 돌려 WeakRef로 가리킨 객체가 몇 개
 // 살아 있는지 비교한다. 인스턴스는 끝까지 강한 참조로 쥔다. WeakRef의 대상은 만든 턴이 끝날 때까지 살아
 // 있으므로 gc 전에 한 턴 쉰다.
@@ -39,24 +39,19 @@ const descendants = (root: Node): Node[] => {
   return nodes;
 };
 
-// 인스턴스를 만들고, 그 DOM 노드와 region/branch 객체를 약한 참조로 모아 돌려준다. 노드 목록은 이 함수 안에서만
+// 인스턴스를 만들고, 그 DOM 노드와 블록 객체를 약한 참조로 모아 돌려준다. 노드 목록은 이 함수 안에서만
 // 쥐므로 반환 뒤에는 DOM과 인스턴스만 그 객체들을 붙든다.
 const build = () => {
   const inst = compile(qubb)(0)({ n: 3, flag: true });
   const host = mount(inst);
-  const targets: object[] = [
-    ...descendants(host),
-    ...inst.nodes,
-    ...inst.regionPool.entries,
-    ...inst.branchPool.entries,
-  ];
+  const targets: object[] = [...descendants(host), ...inst.nodes, ...inst.blockPool.entries];
   const refs = targets.map((target) => new WeakRef(target));
   return { inst, host, refs };
 };
 
 const aliveCount = (refs: WeakRef<object>[]) => refs.filter((ref) => ref.deref() !== undefined).length;
 
-test("destroy 전에는 노드와 region/branch가 살아 있고, 후에는 인스턴스를 들고 있어도 거둬진다", async () => {
+test("destroy 전에는 노드와 블록이 살아 있고, 후에는 인스턴스를 들고 있어도 거둬진다", async () => {
   const { inst, host, refs } = build();
 
   await collect();
@@ -142,7 +137,7 @@ const heldAfterDestroyPerInstance = async () => {
   return perInstance;
 };
 
-// todo: 해체한 인스턴스가 내부 풀(regionPool 등)과 store, snapshot 클로저를 계속 가리켜 인스턴스마다 약 5.2KB가
+// todo: 해체한 인스턴스가 내부 풀(blockPool 등)과 store, snapshot 클로저를 계속 가리켜 인스턴스마다 약 5.2KB가
 // 남아 기준을 넘는다. destroy가 인스턴스의 내부 참조를 모두 끊으면 todo를 뗀다.
 test("destroy한 인스턴스를 쥐고 있어도 VM을 붙들지 않는다", {
   todo: "해체한 인스턴스가 내부 참조를 쥐고 있어 기준(5000B)을 넘는다",

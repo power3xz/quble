@@ -153,8 +153,8 @@ ${preloads.join("\n")}
     const t0 = performance.now();
     // 초기 data를 HTTP로 fetch(인라인 아님). 프리뷰 서버가 dist/data.json을 서빙한다.
     const data = await fetch("./data.json").then((r) => r.json());
-    // 디버깅용: mount 결과({ store, inst })를 window에 노출한다. inst.regionPool은 이 인스턴스의
-    // 모든 Region(@if swap/@for 회차 경계)이라, 콘솔에서 __quble.inst.regionPool.length로 누수를 잰다.
+    // 디버깅용: mount 결과({ store, inst })를 window에 노출한다. inst.blockPool은 이 인스턴스의
+    // 모든 블록(@if, @for, 가지)이라, 콘솔에서 __quble.inst.blockPool.entries.length로 누수를 잰다.
     window.__quble = await mountFromUrl("./${stem}.qubb", document.getElementById("quble-app"), data);
     const mounted = performance.now();
     requestAnimationFrame(() => {

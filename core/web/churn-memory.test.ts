@@ -108,22 +108,22 @@ test("@for 회차 안의 @with 컨텍스트도 회차를 추가하고 제거하�
   assert.ok(perCycle < MAX_BYTES_PER_CYCLE, `사이클당 ${perCycle.toFixed(1)}B 늘었다`);
 });
 
-test("removeAt으로 제거한 회차의 DOM과 branch는 거둬진다", async () => {
+test("removeAt으로 제거한 회차의 DOM과 블록은 거둬진다", async () => {
   const inst = compile(qubb.for_array_edit)(0)({ tags: ["a", "b", "c"] }, handlers);
   const host = mount(inst);
   const del = host.querySelector(".del") as HTMLButtonElement;
   const list = host.querySelector("ul") as HTMLElement;
 
-  // 지울 회차(맨 앞 li)의 노드와 지금 쓰는 모든 branch 객체를 약한 참조로 둔다. 노드 목록은 이 안에서만 쥔다.
+  // 지울 회차(맨 앞 li)의 노드와 지금 쓰는 모든 블록 객체를 약한 참조로 둔다. 노드 목록은 이 안에서만 쥔다.
   const watch = () => {
     const li = Array.from(list.childNodes).find((node) => node.nodeName === "LI") as Node;
     return {
       li: new WeakRef(li),
-      branches: inst.branchPool.entries.map((branch) => new WeakRef(branch)),
+      blocks: inst.blockPool.entries.map((block) => new WeakRef(block)),
     };
   };
-  const { li, branches } = watch();
-  const aliveBefore = branches.filter((ref) => ref.deref() !== undefined).length;
+  const { li, blocks } = watch();
+  const aliveBefore = blocks.filter((ref) => ref.deref() !== undefined).length;
 
   del.click();
   await setImmediate();
@@ -132,6 +132,6 @@ test("removeAt으로 제거한 회차의 DOM과 branch는 거둬진다", async (
   gc();
 
   assert.equal(li.deref(), undefined, "제거한 회차의 li가 거둬진다");
-  const aliveAfter = branches.filter((ref) => ref.deref() !== undefined).length;
-  assert.ok(aliveAfter < aliveBefore, `branch ${aliveBefore}개 중 ${aliveAfter}개가 남았다`);
+  const aliveAfter = blocks.filter((ref) => ref.deref() !== undefined).length;
+  assert.ok(aliveAfter < aliveBefore, `블록 ${aliveBefore}개 중 ${aliveAfter}개가 남았다`);
 });

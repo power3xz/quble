@@ -1,9 +1,9 @@
-// 같은 배열을 두 @for가 순회할 때 - arrayInfo는 하나인데 @for region은 둘이다.
+// 같은 배열을 두 @for가 순회할 때 - arrayInfo는 하나인데 @for 블록은 둘이다.
 //
-// arrayInfo가 region을 하나만 들면(옛 forRegionIndex) 나중 @for가 앞의 것을 덮어써, 중간 제거가
+// arrayInfo가 @for 블록을 하나만 들면(옛 forRegionIndex) 나중 @for가 앞의 것을 덮어써, 중간 제거가
 // 등록된 쪽에서만 지정 회차를 떼고 나머지는 길이 칸 구독(onSize)의 truncateFor가 꼬리를 뗐다.
 // 개수는 같아지는데 사라진 요소가 서로 달라 조용히 어긋난다(t0,t1,t2 -> 한쪽 t1,t2 / 다른 쪽 t0,t1).
-// 그래서 forRegionIndices로 순회하는 @for를 전부 들고 각각에 removeBranchAt을 건다.
+// 그래서 forBlockNodes로 순회하는 @for를 전부 들고 각각에 removeBranchAt을 건다.
 //
 // 인덱스 칸(indexLeafIndices)은 배열이 그대로 소유한다 - 자리 번호라 @for가 여럿이어도 값이 같고,
 // 두 회차가 같은 칸을 함께 구독해 뒤 당김이 양쪽에 함께 반영된다.

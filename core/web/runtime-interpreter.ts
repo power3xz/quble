@@ -1,3 +1,4 @@
+import { NO_EDGE_START } from "./block.ts";
 import { ATTRS, TAGS } from "./dom-tables.ts";
 import {
   OP_ATTR_G,
@@ -34,15 +35,13 @@ import {
   OP_TEXT_VAR,
   operandLen,
 } from "./opcodes.ts";
-import { NO_EDGE_START } from "./region.ts";
-import { EDGE_GROUP } from "./runtime-graph.ts";
 import { CONST, RAW, STORE, scopeWithIteration, slotKind, slotRef, type TScope } from "./scope.ts";
 import { NO_PARENT_SCOPE_UID } from "./scope-uid.ts";
 import { STEP_FIRST_CHILD, STEP_NEXT_SIBLING, stepsToEachHole } from "./template-steps.ts";
 import { snapshotStacks, type TSlotPlaceholderContent, type TTemplatePlan, type TWalkStacks, type VM } from "./vm.ts";
 
 export class RuntimeInterpreter {
-  // 안 변하는 @for(FOR_RAW/CONST) - 각 회차를 지금 가지(startRegion/Branch)에 fragment로
+  // 안 변하는 @for(FOR_RAW/CONST) - 각 회차를 지금 가지 블록에 fragment로
   // 인라인한다. @for는 컴포넌트 경계가 아니라 같은 가지의 제어 흐름이라 부모 노드에 통째로
   // 붙인다. appendChild(fragment)는 내용 전체를 한 번에 옮기고 fragment를 비운다(노드별 재입양
   // 대신 1회). 노드 하나씩 옮기면 안 된다: childNodes는 라이브라 순회 중 인덱스가 밀려 건너뛴다.
@@ -52,7 +51,7 @@ export class RuntimeInterpreter {
     bodyStart: number,
     forEndPc: number,
     parent: Node,
-    startBranchIndex: number,
+    startBranchBlockNode: number,
     argumentSourcePairs: TScope,
     compId: number,
     pathPrefix: string,
@@ -66,7 +65,7 @@ export class RuntimeInterpreter {
           i,
           bodyStart,
           forEndPc,
-          startBranchIndex,
+          startBranchBlockNode,
           scopeWithIteration(argumentSourcePairs, RAW, i, RAW, i), // item(회차값)/index 모두 [RAW,i](리터럴은 반응성 없어 상수)
           compId,
           pathPrefix,
@@ -77,52 +76,51 @@ export class RuntimeInterpreter {
     }
   };
 
-  // 숫자 count 반응 @for(FOR_SCOPE_INDEX+STORE, 값이 숫자) - 전용 region을 만들어 회차마다 branch
-  // 하나에 노드/구독/자식region을 격리한다(count 줄 때 그 회차만 통째로 떼기 위함). anchor를 지금
-  // 가지에 남기고 회차 노드는 anchor 뒤에 붙는다. 초기엔 branch.nodes만 채운다(부모 attachIf가
-  // 루트부터 일괄 attach할 때 이 region도 childRegionIndices 재귀로 붙는다 - @if 자식과 동일).
+  // 숫자 count 반응 @for(FOR_SCOPE_INDEX+STORE, 값이 숫자) - @for 블록을 만들어 회차마다 가지 블록
+  // 하나에 노드/구독/자식 블록을 격리한다(count 줄 때 그 회차만 통째로 떼기 위함). anchor를 지금
+  // 가지에 남기고 회차 노드는 anchor 뒤에 붙는다. 초기엔 branch.nodes만 채운다(부모 attachBlock이
+  // 루트부터 일괄 attach할 때 이 @for 블록도 자식 블록 재귀로 붙는다 - @if 자식과 동일).
   // count leaf 구독이 꼬리 회차를 늘리고(build+attach) 줄인다(truncate).
   //
-  // edgeStartNode는 행 수 식 인스턴스(FOR_COUNT_EXPR)다. 행 i 가지가 실은 식 인스턴스에 label i인 묶음 간선을 건다.
-  // FOR_COUNT_VAR면 본문에 식 인스턴스가 없어 NO_EDGE_START다.
+  // countNode는 행 수 식 노드(FOR_COUNT_EXPR)다. 회차 i 가지 블록 노드로 label i인 묶음 간선을 건다.
+  // FOR_COUNT_VAR면 본문에 식이 없어 NO_EDGE_START다.
   reactiveCountFor = (
     vm: VM,
     countLeafIndex: number,
-    edgeStartNode: number,
+    countNode: number,
     bodyStart: number,
     forEndPc: number,
     parent: Node,
-    branchIndex: number,
+    branchBlockNode: number,
     argumentSourcePairs: TScope,
     compId: number,
     pathPrefix: string,
     loopIndexBase: number,
     walkStacks: TWalkStacks,
   ) => {
-    const forRegionIndex = vm.openForRegion(branchIndex, countLeafIndex);
-    const region = vm.regionAt(forRegionIndex);
-    parent.appendChild(region.anchor);
+    const forBlockNode = vm.openForBlock(branchBlockNode);
+    parent.appendChild(vm.blockOf(forBlockNode).anchor as Comment);
 
     // grow(onCount 발화)는 지연 실행이라 그 시점 공유 walkStacks는 이 @for 지점을 지나 이미 pop돼
     // 있다(@if lazyBuild와 동형). build 시점 상태를 딥카피해 addIterationBranch가 캡처한다 - 초기
     // 회차도 같은 스냅샷을 쓴다(build 시점이라 값 동일, push/pop도 스냅샷에만 가 원본 무오염).
     const stacks = snapshotStacks(walkStacks);
 
-    // 회차 branch 하나를 추가하고 build해 담는다(interpret이 fragment로 낸 노드를 detach 때
+    // 회차 가지 블록 하나를 추가하고 build해 담는다(interpret이 fragment로 낸 노드를 detach 때
     // 되찾게 branch.nodes에 보관). 껍데기 push(appendIteration) + build(buildIteration).
-    // 새 회차의 전역 branchIndex를 돌려준다.
+    // 새 회차의 가지 블록 노드를 돌려준다.
     // 몸체 `${i}`가 읽을 회차변수(인덱스) 슬롯 [RAW, i]를 바깥 스코프 뒤에 붙인다. 슬롯 번호 =
     // props+바깥 회차변수 뒤.
     const addIterationBranch = (i: number) => {
-      const newBranchIndex = vm.appendIteration(forRegionIndex, edgeStartNode, EDGE_GROUP, i);
-      vm.branchAt(newBranchIndex).nodes = Array.from(
+      const newBranchBlockNode = vm.appendIteration(forBlockNode, countNode);
+      vm.blockOf(newBranchBlockNode).nodes = Array.from(
         (
           vm.buildIteration(
             RAW,
             i,
             bodyStart,
             forEndPc,
-            newBranchIndex,
+            newBranchBlockNode,
             scopeWithIteration(argumentSourcePairs, RAW, i, RAW, i), // item(회차값)/index 모두 [RAW,i](count-for는 중간 제거 없어 인덱스 상수)
             compId,
             pathPrefix,
@@ -131,7 +129,7 @@ export class RuntimeInterpreter {
           ) as DocumentFragment
         ).childNodes, // 이 해석기는 늘 fragment를 낸다
       );
-      return newBranchIndex;
+      return newBranchBlockNode;
     };
 
     const initial = Number(vm.store.get(countLeafIndex)) || 0;
@@ -140,12 +138,12 @@ export class RuntimeInterpreter {
     }
 
     const onCount = (v: unknown) => {
-      vm.resizeFor(forRegionIndex, Number(v) || 0, addIterationBranch);
+      vm.resizeFor(forBlockNode, Number(v) || 0, addIterationBranch);
     };
-    vm.subscribeOnBranch(branchIndex, countLeafIndex, onCount); // 부모 가지와 생애를 함께 한다
+    vm.subscribeOnBranch(branchBlockNode, countLeafIndex, onCount); // 부모 가지와 생애를 함께 한다
   };
 
-  // 배열 반응 @for - reactiveCountFor와 같은 구조(전용 region + 회차 branch + 길이 구독으로 grow/shrink)로,
+  // 배열 반응 @for - reactiveCountFor와 같은 구조(@for 블록 + 회차 가지 블록 + 길이 구독으로 grow/shrink)로,
   // 다른 점은 회차변수 slot이 count처럼 [RAW, i]가 아니라 그 요소 leaf에 [STORE, elemStartLeafIndices[i]]로
   // 붙는다는 것뿐이다(몸체가 요소 필드를 store에서 읽는다). 배열 요소 수는 store 값이 아니라
   // info.elemStartLeafIndices.length가 진실이라, 발화용 길이 칸(sizeLeafIndex)을 여기서 lazy 확보해
@@ -157,7 +155,7 @@ export class RuntimeInterpreter {
     bodyStart: number,
     forEndPc: number,
     parent: Node,
-    branchIndex: number,
+    branchBlockNode: number,
     argumentSourcePairs: TScope,
     compId: number,
     pathPrefix: string,
@@ -167,10 +165,9 @@ export class RuntimeInterpreter {
     const info = vm.arrayInfoOf(arrayLeafIndex);
     const sizeLeafIndex = vm.ensureIterationLeaves(info);
 
-    const forRegionIndex = vm.openForRegion(branchIndex, sizeLeafIndex);
-    info.forRegionIndices.push(forRegionIndex); // removeAt이 이 region들의 회차 DOM을 뗀다(같은 배열을 여러 @for가 순회할 수 있다)
-    const region = vm.regionAt(forRegionIndex);
-    parent.appendChild(region.anchor);
+    const forBlockNode = vm.openForBlock(branchBlockNode);
+    info.forBlockNodes.push(forBlockNode); // removeAt이 이 @for 블록들의 회차 DOM을 뗀다(같은 배열을 여러 @for가 순회할 수 있다)
+    parent.appendChild(vm.blockOf(forBlockNode).anchor as Comment);
 
     // grow(onSize 발화)는 지연 실행이라 그 시점 공유 walkStacks는 이 @for 지점을 지나 이미 pop돼
     // 있다(@if lazyBuild와 동형). build 시점 상태를 딥카피해 addIterationBranch가 캡처한다 - 초기
@@ -180,20 +177,19 @@ export class RuntimeInterpreter {
     // array-for는 슬롯 2칸 - [STORE, 요소 base], [STORE, 인덱스 leaf] 순. 요소 슬롯은 몸체가 요소 필드를,
     // 인덱스 슬롯은 몸체 ${i}가 읽는다. 인덱스 leaf는 발화 시 $n으로도 해소되게 loopIndexStack에
     // (STORE, 인덱스 leaf)로 실어 물려준다. 슬롯 번호 = props + 바깥 슬롯 뒤.
-    // 배열 @for의 행은 새 label을 만들지 않고 부모 가지의 간선을 물려받는다 - 부모가 @if 가지면 그 조건이 false일 때
-    // 행의 식 인스턴스도 평가하지 않는다.
-    const { edgeStartNode, edgeKind, edgeLabel } = vm.branchAt(branchIndex);
+    // 배열 @for의 회차 가지 블록은 묶음 간선이 없어 own 간선으로 부모 가지 블록을 따른다 - 부모가 @if 가지면 그
+    // 조건이 false일 때 회차의 식 노드도 평가하지 않는다.
     const addIterationBranch = (i: number) => {
-      const newBranchIndex = vm.appendIteration(forRegionIndex, edgeStartNode, edgeKind, edgeLabel);
+      const newBranchBlockNode = vm.appendIteration(forBlockNode, NO_EDGE_START);
       const indexLeaf = info.indexLeafIndices[i];
-      vm.branchAt(newBranchIndex).nodes = Array.from(
+      vm.blockOf(newBranchBlockNode).nodes = Array.from(
         (
           vm.buildIteration(
             STORE,
             indexLeaf,
             bodyStart,
             forEndPc,
-            newBranchIndex,
+            newBranchBlockNode,
             scopeWithIteration(argumentSourcePairs, STORE, info.elemStartLeafIndices[i], STORE, indexLeaf),
             compId,
             pathPrefix,
@@ -202,7 +198,7 @@ export class RuntimeInterpreter {
           ) as DocumentFragment
         ).childNodes, // 이 해석기는 늘 fragment를 낸다
       );
-      return newBranchIndex;
+      return newBranchBlockNode;
     };
 
     for (let i = 0; i < info.elemStartLeafIndices.length; i++) {
@@ -211,9 +207,9 @@ export class RuntimeInterpreter {
 
     const onSize = () => {
       // store 값이 아니라 요소 목록 길이가 진실
-      vm.resizeFor(forRegionIndex, info.elemStartLeafIndices.length, addIterationBranch);
+      vm.resizeFor(forBlockNode, info.elemStartLeafIndices.length, addIterationBranch);
     };
-    vm.subscribeOnBranch(branchIndex, sizeLeafIndex, onSize);
+    vm.subscribeOnBranch(branchBlockNode, sizeLeafIndex, onSize);
   };
 
   // 범위(startPc~endPc)의 템플릿 복제 계획. 범위마다 처음 한 번 만들어 둔다.
@@ -329,7 +325,7 @@ export class RuntimeInterpreter {
     pathPrefix: string,
     loopIndexBase: number,
     walkStacks: TWalkStacks,
-    branchIndex: number,
+    branchBlockNode: number,
   ): DocumentFragment => {
     const fragment = plan.template.cloneNode(true) as DocumentFragment;
 
@@ -369,7 +365,7 @@ export class RuntimeInterpreter {
         );
         segment = null;
       } else {
-        vm.bindValueSlot(op, pc, node, compId, argumentSourcePairs, branchIndex, walkStacks, loopIndexBase);
+        vm.bindValueSlot(op, pc, node, compId, argumentSourcePairs, branchBlockNode, walkStacks, loopIndexBase);
       }
     }
     return fragment;
@@ -380,13 +376,13 @@ export class RuntimeInterpreter {
   // 재진입 가능: 최초 인스턴스화는 루트 전체를, lazy build는 swap으로 처음 켜지는 가지 범위만
   // 해석한다. 자식 IF는 활성 가지를 재귀로 즉시 build하고 비활성 가지엔 lazyBuild만 심는다.
   // RENDER는 자식 def 구간을 자식 argumentSourcePairs로 이 함수에 재진입해 인라인 합성한다(별도 인스턴스/
-  // 루트 region 없이 부모 가지 안에 합류).
+  // 루트 블록 없이 부모 가지 안에 합류).
   //
   // @param vm               상태와 바인딩을 가진 VM(이 해석기는 상태를 들지 않는다)
   // @param argumentSourcePairs            offset -> store 경로 매핑(자식은 자식 argumentSourcePairs)
   // @param compId           지금 해석 중인 def(자식 RENDER면 자식 def). events/contexts를 이 def에서 참조로 꺼낸다.
   // @param startPc, endPc   해석 범위(endPc는 IF_END 직전)
-  // @param startBranchIndex 구독을 쌓을 가지의 전역 branchIndex(vm.branchAt(startBranchIndex))
+  // @param startBranchBlockNode 구독을 쌓을 가지 블록 노드(vm.blockOf(startBranchBlockNode))
   // @param pathPrefix       이벤트 fullname의 누적 경로(루트 ""). RENDER가 자식 type-name을 잇는다(불변 값).
   // @param loopIndexBase    자식 @for 세그먼트 인덱스의 base(누적 @for 깊이). RENDER가 늘린다(불변 값).
   // @param walkStacks               가변 walk 스택(loopIndexStack/activeContexts). @for/RENDER는 이어 쓰고, @if 비활성 가지는 카피본을 쓴다.
@@ -398,7 +394,7 @@ export class RuntimeInterpreter {
     compId: number,
     startPc: number,
     endPc: number,
-    startBranchIndex: number,
+    startBranchBlockNode: number,
     pathPrefix: string,
     loopIndexBase: number,
     walkStacks: TWalkStacks,
@@ -415,7 +411,7 @@ export class RuntimeInterpreter {
         pathPrefix,
         loopIndexBase,
         walkStacks,
-        startBranchIndex,
+        startBranchBlockNode,
       );
     }
     const fragment = document.createDocumentFragment();
@@ -428,8 +424,8 @@ export class RuntimeInterpreter {
     let pendingSlotPlaceholderContents: (TSlotPlaceholderContent | undefined)[] = [];
     let pc = startPc;
 
-    // 이 interpret이 채우는 가지는 startBranchIndex(전역 branchIndex)다. 한 호출 = 한 가지라 불변(중첩 if는
-    // 재귀 호출이 자식 가지를 새 컨텍스트로 받는다 - JS 호출 스택이 옛 region/branch 스택 역할을 대신한다).
+    // 이 interpret이 채우는 가지는 startBranchBlockNode다. 한 호출 = 한 가지라 불변(중첩 if는
+    // 재귀 호출이 자식 가지를 새 컨텍스트로 받는다 - JS 호출 스택이 옛 블록 스택 역할을 대신한다).
 
     const u16at = () => {
       const v = vm.code[pc] | (vm.code[pc + 1] << 8);
@@ -471,8 +467,17 @@ export class RuntimeInterpreter {
         case OP_ATTR_L_VAR:
         case OP_ATTR_G_EXPR:
         case OP_ATTR_L_EXPR: {
-          // biome-ignore lint/style/noNonNullAssertion: ATTR은 ELEM_OPEN 다음에만 오므로 pending은 non-null(바이트코드 순서 보장)
-          vm.bindValueSlot(op, pc, pending!, compId, argumentSourcePairs, startBranchIndex, walkStacks, loopIndexBase);
+          vm.bindValueSlot(
+            op,
+            pc,
+            // biome-ignore lint/style/noNonNullAssertion: ATTR은 ELEM_OPEN 다음에만 오므로 pending은 non-null(바이트코드 순서 보장)
+            pending!,
+            compId,
+            argumentSourcePairs,
+            startBranchBlockNode,
+            walkStacks,
+            loopIndexBase,
+          );
           pc += operandLen(op);
           break;
         }
@@ -512,7 +517,7 @@ export class RuntimeInterpreter {
         case OP_TEXT_VAR:
         case OP_TEXT_EXPR: {
           const node = document.createTextNode("");
-          vm.bindValueSlot(op, pc, node, compId, argumentSourcePairs, startBranchIndex, walkStacks, loopIndexBase);
+          vm.bindValueSlot(op, pc, node, compId, argumentSourcePairs, startBranchBlockNode, walkStacks, loopIndexBase);
           pc += operandLen(op);
           nodeTop().appendChild(node);
           break;
@@ -548,7 +553,7 @@ export class RuntimeInterpreter {
           const { exprInstanceIndex, value } = vm.addExprInstance(
             vm.globalExprIndexOf(compId, u8at()),
             argumentSourcePairs,
-            startBranchIndex,
+            startBranchBlockNode,
             walkStacks,
             loopIndexBase,
           );
@@ -603,7 +608,7 @@ export class RuntimeInterpreter {
             pathPrefix,
             loopIndexBase,
             walkStacks: snapshotStacks(walkStacks),
-            branchIndex: startBranchIndex,
+            branchBlockNode: startBranchBlockNode,
           };
           pc = contentEndPc + 1; // SLOT_PLACEHOLDER_CONTENT_END 마커 소비
           break;
@@ -622,7 +627,7 @@ export class RuntimeInterpreter {
             content.compId,
             content.startPc,
             content.endPc,
-            content.branchIndex,
+            content.branchBlockNode,
             content.pathPrefix,
             content.loopIndexBase,
             content.walkStacks,
@@ -640,18 +645,18 @@ export class RuntimeInterpreter {
           const childPrefix = pathPrefix ? `${pathPrefix}.${segment}` : segment;
           segment = null;
           // 합성 = 인라인 재진입. 자식 def의 code 구간을 자식 argumentSourcePairs로 같은 interpret에 돌린다.
-          // 시작 가지 = 지금 이 가지(startBranchIndex) -> 자식 IF는 이 가지의
-          // childRegionIndices에 합류하고 같은 regionPool 배열에 append된다(인덱스 전역 유일).
-          // 자식 루트 region 없음 - 자식 직속 노드는 fragment로 모여 RENDER 위치에 붙는다.
+          // 시작 가지 = 지금 이 가지(startBranchBlockNode) -> 자식 IF는 이 가지 블록의
+          // 자식이 되고 같은 blockPool에 append된다(번호 전역 유일).
+          // 자식 루트 블록 없음 - 자식 직속 노드는 fragment로 모여 RENDER 위치에 붙는다.
           const childDef = vm.module.defs[childCompId];
-          walkStacks.scopeUidStack.push(vm.allocScopeUid(NO_PARENT_SCOPE_UID, startBranchIndex));
+          walkStacks.scopeUidStack.push(vm.allocScopeUid(NO_PARENT_SCOPE_UID, startBranchBlockNode));
           const childFragment = this.interpret(
             vm,
             childArgumentSourcePairs,
             childCompId, // 자식 BIND_EVENT/ENTER_CONTEXT는 자식 def의 이벤트/컨텍스트 테이블을 본다
             childDef.codeOff,
             childDef.codeOff + childDef.codeLen,
-            startBranchIndex,
+            startBranchBlockNode,
             // biome-ignore lint/style/noNonNullAssertion: RENDER 지점엔 PUSH_PATH_SEGMENT가 깐 segment가 있어 childPrefix는 non-null(바이트코드 순서 보장)
             childPrefix!,
             walkStacks.loopIndexStack.length / 2, // 자식 세그먼트 인덱스의 base = 여기까지 누적된 @for 깊이(스택은 인터리브라 /2)
@@ -674,7 +679,7 @@ export class RuntimeInterpreter {
             pathPrefix,
             loopIndexBase,
             walkStacks,
-            startBranchIndex,
+            startBranchBlockNode,
             nodeTop(),
           );
           break;
@@ -688,13 +693,13 @@ export class RuntimeInterpreter {
             pathPrefix,
             loopIndexBase,
             walkStacks,
-            startBranchIndex,
+            startBranchBlockNode,
             nodeTop(),
           );
           break;
         }
         case OP_FOR_RAW: {
-          // 소스에 박힌 리터럴 횟수 - 안 변하니 지금 가지(startRegion/Branch)에 count회 인라인.
+          // 소스에 박힌 리터럴 횟수 - 안 변하니 지금 가지 블록에 count회 인라인.
           const count = Number(u16at()) || 0;
           const bodyStart = pc;
           const forEndPc = vm.cachedForEnd(bodyStart);
@@ -704,7 +709,7 @@ export class RuntimeInterpreter {
             bodyStart,
             forEndPc,
             nodeTop(),
-            startBranchIndex,
+            startBranchBlockNode,
             argumentSourcePairs,
             compId,
             pathPrefix,
@@ -731,7 +736,7 @@ export class RuntimeInterpreter {
               bodyStart,
               forEndPc,
               nodeTop(),
-              startBranchIndex,
+              startBranchBlockNode,
               argumentSourcePairs,
               compId,
               pathPrefix,
@@ -746,7 +751,7 @@ export class RuntimeInterpreter {
               bodyStart,
               forEndPc,
               nodeTop(),
-              startBranchIndex,
+              startBranchBlockNode,
               argumentSourcePairs,
               compId,
               pathPrefix,
@@ -765,7 +770,7 @@ export class RuntimeInterpreter {
           const { exprInstanceIndex, value } = vm.addExprInstance(
             vm.globalExprIndexOf(compId, localExprIndex),
             argumentSourcePairs,
-            startBranchIndex,
+            startBranchBlockNode,
             walkStacks,
             loopIndexBase,
           );
@@ -776,7 +781,7 @@ export class RuntimeInterpreter {
             bodyStart,
             forEndPc,
             nodeTop(),
-            startBranchIndex,
+            startBranchBlockNode,
             argumentSourcePairs,
             compId,
             pathPrefix,
@@ -801,7 +806,7 @@ export class RuntimeInterpreter {
             bodyStart,
             forEndPc,
             nodeTop(),
-            startBranchIndex,
+            startBranchBlockNode,
             argumentSourcePairs,
             compId,
             pathPrefix,
@@ -829,17 +834,17 @@ export class RuntimeInterpreter {
     pathPrefix: string,
     loopIndexBase: number,
     walkStacks: TWalkStacks,
-    branchIndex: number,
+    branchBlockNode: number,
     parent: Node,
   ): number => {
     const condScopeIndex = vm.code[pc++];
     const condOffset = vm.code[pc++];
     // 조건 슬롯도 STORE/CONST 위임 처리. CONST(부모가 리터럴로 준 prop)는 값이 안
-    // 변하니 leafIndex도 구독도 없다 - condLeafIndex=-1(region이 이 값을 읽지 않는다).
+    // 변하니 leafIndex도 구독도 없다 - condLeafIndex=-1.
     const condIsConst = slotKind(argumentSourcePairs, condScopeIndex) === CONST;
     const condRef = slotRef(argumentSourcePairs, condScopeIndex);
     const condLeafIndex = condIsConst ? -1 : condRef + condOffset;
-    return this.buildIfRegion(
+    return this.buildIfBlock(
       vm,
       pc,
       condLeafIndex,
@@ -850,7 +855,7 @@ export class RuntimeInterpreter {
       pathPrefix,
       loopIndexBase,
       walkStacks,
-      branchIndex,
+      branchBlockNode,
       parent,
     );
   };
@@ -866,24 +871,24 @@ export class RuntimeInterpreter {
     pathPrefix: string,
     loopIndexBase: number,
     walkStacks: TWalkStacks,
-    branchIndex: number,
+    branchBlockNode: number,
     parent: Node,
   ): number => {
     const localExprIndex = vm.code[pc++];
     const globalExprIndex = vm.globalExprIndexOf(compId, localExprIndex);
     // 식이 읽는 칸이 바뀌면 식을 다시 센 값을 구독 층이 결과 leaf(condLeafIndex)에 write한다. 그 값이 바뀌면
-    // 아래 buildIfRegion이 건 통지 구독이 불려 가지를 바꾼다 - 두 단계인 이유는 감시 칸과 조건 칸이 다르기
+    // 아래 buildIfBlock이 건 통지 구독이 불려 가지를 바꾼다 - 두 단계인 이유는 감시 칸과 조건 칸이 다르기
     // 때문이다. 파생 구독은 부모 가지에 실어 생애를 함께 한다. 결과 leaf는 식의 첫 값으로 잡으므로 식을 센
     // 뒤에 만들어 연결한다.
     const { exprInstanceIndex, value } = vm.addExprInstance(
       globalExprIndex,
       argumentSourcePairs,
-      branchIndex,
+      branchBlockNode,
       walkStacks,
       loopIndexBase,
     );
     const condLeafIndex = vm.allocResultLeaf(exprInstanceIndex, value);
-    return this.buildIfRegion(
+    return this.buildIfBlock(
       vm,
       pc,
       condLeafIndex,
@@ -894,12 +899,12 @@ export class RuntimeInterpreter {
       pathPrefix,
       loopIndexBase,
       walkStacks,
-      branchIndex,
+      branchBlockNode,
       parent,
     );
   };
 
-  // IF/IF_EXPR이 공유하는 분기 구성 - then/else Region을 스폰해 anchor를 parent에 붙이고, 활성
+  // IF/IF_EXPR이 공유하는 분기 구성 - @if 블록과 then/else 가지 블록을 만들어 anchor를 parent에 붙이고, 활성
   // 가지만 build한다. 비활성 가지엔 lazyBuild만 심어 첫 활성화 때 만든다. 조건 칸이 있으면(STORE)
   // 구독을 걸어 swap한다.
   //
@@ -908,40 +913,40 @@ export class RuntimeInterpreter {
   //
   // @param pc             가지 첫 op(조건 operand 직후)
   // @param condLeafIndex  조건을 담은 칸. CONST 조건이면 -1(구독 없음)
-  // @param edgeStartNode  조건 식 인스턴스(IF_EXPR). then/else 가지의 식 인스턴스로 가는 간선의 시작점. IF면
+  // @param condNode       조건 식 노드(IF_EXPR). then/else 가지 블록 노드로 가는 고르기 간선의 시작점. IF면
   //                       NO_EDGE_START
   // @param condInitial    초기 조건값 - CONST 조건은 store에 없어 따로 받는다
   // @param branch         구독을 실을 부모 가지 - 부모가 detach/free되면 조건 감시도 꺼진다
   // @param parent         anchor를 붙일 DOM 노드
   // @returns              IF_END 다음 pc
-  buildIfRegion = (
+  buildIfBlock = (
     vm: VM,
     pc: number,
     condLeafIndex: number,
-    edgeStartNode: number,
+    condNode: number,
     condInitial: unknown,
     argumentSourcePairs: TScope,
     compId: number,
     pathPrefix: string,
     loopIndexBase: number,
     walkStacks: TWalkStacks,
-    branchIndex: number,
+    branchBlockNode: number,
     parent: Node,
   ): number => {
     // anchor(if 자리 고정용 주석)는 여기서 DOM 트리에 붙인다. 가지 build는 VM이 한다.
     const anchor = document.createComment("");
     parent.appendChild(anchor);
-    return vm.openIfRegion(
+    return vm.openIfBlock(
       pc,
       condLeafIndex,
-      edgeStartNode,
+      condNode,
       condInitial,
       argumentSourcePairs,
       compId,
       pathPrefix,
       loopIndexBase,
       walkStacks,
-      branchIndex,
+      branchBlockNode,
       anchor,
     );
   };

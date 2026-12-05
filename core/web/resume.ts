@@ -3,9 +3,9 @@
 // 모르고 VM의 interpreter 필드에 번갈아 끼워진다. CSR만 쓰는 번들은 이 파일을 싣지 않는다.
 
 import { appendArrayInfo, type TArrayInfo } from "./array-info.ts";
+import { attachBlock } from "./block.ts";
 import { decode, type TField, type TModule, type TQubleBytecode } from "./decode.ts";
 import { Pool } from "./pool-allocator.ts";
-import { THEN_INDEX } from "./region.ts";
 import { ResumeInterpreter } from "./resume-interpreter.ts";
 import { RuntimeInterpreter } from "./runtime-interpreter.ts";
 import { STORE } from "./scope.ts";
@@ -60,18 +60,18 @@ const instantiate = (
 ) => {
   const resumeInterpreter = new ResumeInterpreter(module.code, root);
   const vm = new VM(module, handlers, resources, loadedHrefs, leaves, arrayPool, rootFlat, resumeInterpreter);
-  const { store, graph, regionPool, branchPool } = vm;
-  const rootRegion = vm.openRootRegion(resumeInterpreter.anchor());
+  const { store, graph, blockPool } = vm;
+  const rootBlockNode = vm.openRootBlock(resumeInterpreter.anchor());
 
-  const built = vm.interpretRoot(compId, rootRegion);
+  const built = vm.interpretRoot(compId, rootBlockNode);
   resumeInterpreter.finish();
   vm.interpreter = new RuntimeInterpreter();
-  branchPool.entries[rootRegion.branchIndices[THEN_INDEX]].nodes = nodesOf(built);
-  rootRegion.attach(store, graph, regionPool, branchPool, rootRegion);
+  vm.blockOf(vm.rootBranchBlockNodeOf(rootBlockNode)).nodes = nodesOf(built);
+  attachBlock(store, graph, blockPool, rootBlockNode);
   vm.notifyChangedNodes();
   // 붙인 뒤 root 아래가 이 인스턴스의 루트 노드들이다(앵커 + 붙은 트리).
   const nodes = Array.from(root.childNodes) as ChildNode[];
-  return vm.instanceOf(rootRegion, nodes);
+  return vm.instanceOf(rootBlockNode, nodes);
 };
 
 // compile과 같은 모양이다. 인스턴스를 만들 때 options.resumeFrom(SSR이 그린 노드들의 부모)의 노드를
