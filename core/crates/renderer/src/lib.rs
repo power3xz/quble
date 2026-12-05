@@ -249,7 +249,7 @@ enum Slot {
     Const(u16),
     /// 개수 반복의 회차 번호 - 번호 자체가 값이다.
     Raw(usize),
-    /// PUSH_EXPR가 센 파생 값. Renderer.derived의 인덱스다. 클라이언트는 식 인스턴스의 결과 leaf로 읽지만 서버는 값만
+    /// PUSH_EXPR가 평가한 파생 값. Renderer.derived의 인덱스다. 클라이언트는 식 인스턴스의 결과 leaf로 읽지만 서버는 값만
     /// 있으면 되고, store에 넣으면 resume용 데이터(flat_data_json)에 실려 달라지므로 따로 둔다.
     Derived(usize),
 }
@@ -370,7 +370,7 @@ struct Renderer<'m> {
     next_block: usize,
     /// 바로 앞에 낸 노드가 텍스트인가 - 이어서 텍스트를 내면 경계 표시를 끼운다.
     last_was_text: bool,
-    /// PUSH_EXPR가 센 파생 값들(Slot::Derived가 인덱스로 가리킨다). 합성마다 쌓이고 비우지 않는다.
+    /// PUSH_EXPR가 평가한 파생 값들(Slot::Derived가 인덱스로 가리킨다). 합성마다 쌓이고 비우지 않는다.
     derived: Vec<Val>,
 }
 
@@ -551,7 +551,7 @@ impl Renderer<'_> {
                     pc += 2;
                 }
                 Op::PushArgLit => args.push(Slot::Const(u16at(&mut pc))),
-                // 식을 센 값을 자식에 넘긴다. 클라이언트는 식 인스턴스의 결과 leaf(STORE)를 넘기므로 자식에게는 반응형 슬롯이다.
+                // 식을 평가한 값을 자식에 넘긴다. 클라이언트는 식 인스턴스의 결과 leaf(STORE)를 넘기므로 자식에게는 반응형 슬롯이다.
                 Op::PushExpr => {
                     let v = self.eval_expr(code[pc], pairs, &def.exprs)?;
                     pc += 1;
@@ -706,8 +706,8 @@ impl Renderer<'_> {
         Ok(())
     }
 
-    /// 표현식 테이블의 식 하나를 센다. exprs는 이 식이 든 컴포넌트의 표현식 테이블이다. 삼항이면 조건을
-    /// 센 뒤 고른 갈래만 센다 - 고르지 않은 갈래가 범위 밖을 읽어도 에러가 나지 않는다.
+    /// 표현식 테이블의 식 하나를 평가한다. exprs는 이 식이 든 컴포넌트의 표현식 테이블이다. 삼항이면 조건을
+    /// 평가한 뒤 고른 갈래만 평가한다 - 고르지 않은 갈래가 범위 밖을 읽어도 에러가 나지 않는다.
     fn eval_expr(
         &self,
         expr_index: u8,
@@ -726,8 +726,8 @@ impl Renderer<'_> {
         }
     }
 
-    /// 계산 식의 후위 바이트를 센다(런타임 runExpr에서 cache/reads를 뺀 것). `LoadInput i`는 inputs[i]의
-    /// 식을 eval_expr로 센다.
+    /// 계산 식의 후위 바이트를 평가한다(런타임 runExpr에서 cache/reads를 뺀 것). `LoadInput i`는 inputs[i]의
+    /// 식을 eval_expr로 평가한다.
     fn eval_code(
         &self,
         code: &[u8],
@@ -816,7 +816,7 @@ impl Renderer<'_> {
         Ok(pop(&mut stack))
     }
 
-    /// 삼항 피연산자 하나를 센다. 잎은 슬롯을 읽고, 상수는 상수풀 값, 식은 eval_expr로 센다.
+    /// 삼항 피연산자 하나를 평가한다. 잎은 슬롯을 읽고, 상수는 상수풀 값, 식은 eval_expr로 평가한다.
     fn eval_ternary_operand(
         &self,
         operand: TernaryOperand,
@@ -1079,7 +1079,7 @@ mod tests {
         text
     }
 
-    /// 식으로 넘긴 합성 인자는 부모가 센 값을 자식이 읽는다(PUSH_EXPR).
+    /// 식으로 넘긴 합성 인자는 부모가 평가한 값을 자식이 읽는다(PUSH_EXPR).
     #[test]
     fn expr_comp_arg_is_read_by_the_child() {
         let src = r#"
@@ -1160,7 +1160,7 @@ mod tests {
         );
     }
 
-    /// 계산 식 안의 삼항은 LoadInput 자리에서 센다.
+    /// 계산 식 안의 삼항은 LoadInput 자리에서 평가한다.
     #[test]
     fn calc_with_ternary_reads_ternary_as_input() {
         let src = "component C { props { ok: bool, price: number, base: number } template { p() { ${base - (ok ? price : 0)} } } }";
@@ -1174,7 +1174,7 @@ mod tests {
         );
     }
 
-    /// code가 같아도 입력이 다른 두 식은 각자 자기 입력을 센다.
+    /// code가 같아도 입력이 다른 두 식은 각자 자기 입력을 평가한다.
     #[test]
     fn calcs_with_same_code_read_their_own_inputs() {
         let src = "component C { props { ok: bool, price: number, base: number } template { p() { ${base - (ok ? price : 0)} } p() { ${base - (ok ? 0 : price)} } } }";
@@ -1190,7 +1190,7 @@ mod tests {
         assert_eq!(texts, vec!["7", "10"], "html: {html}");
     }
 
-    /// 고르지 않은 갈래는 세지 않는다 - i가 범위 밖이어도 `rows[i]`를 읽지 않아 IndexOutOfRange가 나지 않는다.
+    /// 고르지 않은 갈래는 평가하지 않는다 - i가 범위 밖이어도 `rows[i]`를 읽지 않아 IndexOutOfRange가 나지 않는다.
     #[test]
     fn ternary_does_not_eval_unpicked_branch() {
         let src = "component C { props { rows: number[], i: number } template { p() { ${i < rows.length ? rows[i] : 0} } } }";

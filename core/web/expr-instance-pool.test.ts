@@ -1,5 +1,5 @@
-// 식 인스턴스 풀 - 식 인스턴스를 만들고 센다. 그래프를 모른다 - 셀 때 필요한 것(입력 값, 바뀐 자리, 지난 값)은 인자로
-// 받고, 센 값은 반환값으로, 읽은 leaf는 인자로 받은 배열로 돌려준다.
+// 식 인스턴스 풀 - 식 인스턴스를 만들고 평가한다. 그래프를 모른다 - 평가할 때 필요한 것(입력 값, 바뀐 자리, 지난 값)은
+// 인자로 받고, 평가한 값은 반환값으로, 읽은 leaf는 인자로 받은 배열로 돌려준다.
 //
 // 식 바이트와 스코프를 직접 지어 풀의 함수를 인자와 반환값으로만 검증한다(컴파일러 없이). store는 식이 leaf를 읽고 결과
 // leaf에 기록하는 데만 쓴다.
@@ -42,7 +42,7 @@ const poolOf = (
     options.scopeParentPool ?? new Pool<number>(),
   );
 
-// 식 바이트를 실행한 횟수. 처음부터 세기와 부분 재평가가 모두 runExpr를 거친다.
+// 식 바이트를 실행한 횟수. 처음부터 평가와 부분 재평가가 모두 runExpr를 거친다.
 const countRuns = (pool: ExprInstancePool) => {
   const { runExpr } = pool.evaluator;
   let runs = 0;
@@ -53,7 +53,7 @@ const countRuns = (pool: ExprInstancePool) => {
   return () => runs;
 };
 
-// 계산 식 인스턴스를 만들어 처음 센다(그래프의 evaluateCalc와 같다). 인스턴스 번호, 센 값, 읽은 leaf를 돌려준다.
+// 계산 식 인스턴스를 만들어 처음 평가한다(그래프의 evaluateCalc와 같다). 인스턴스 번호, 평가한 값, 읽은 leaf를 돌려준다.
 const evaluated = (pool: ExprInstancePool, globalExprIndex: number, pairs: number[]) => {
   const exprInstanceIndex = pool.create(globalExprIndex, pairs, SCOPE_UID);
   const leaves = new Array(pool.triggerCountOf(exprInstanceIndex)).fill(-1);
@@ -61,7 +61,7 @@ const evaluated = (pool: ExprInstancePool, globalExprIndex: number, pairs: numbe
   return { exprInstanceIndex, value, leaves };
 };
 
-test("create는 인스턴스를 scope와 함께 만들고 세지 않는다", () => {
+test("create는 인스턴스를 scope와 함께 만들고 평가하지 않는다", () => {
   const pool = poolOf(createLeafStoreSubject([1, 2]), [SUM]);
   const runs = countRuns(pool);
 
@@ -82,7 +82,7 @@ test("건너뛸 부분식이 없는 계산 식은 cache를 두지 않고, 있는
   assert.notEqual(pool.pool.entries[product].cache, null);
 });
 
-test("evaluate는 센 값을 돌려주고, trigger마다 읽은 leafIndex를 받은 배열의 trigger 번호 자리에 넣는다", () => {
+test("evaluate는 평가한 값을 돌려주고, trigger마다 읽은 leafIndex를 받은 배열의 trigger 번호 자리에 넣는다", () => {
   const pool = poolOf(createLeafStoreSubject([1, 2]), [SUM]);
 
   const { value, leaves } = evaluated(pool, 0, [STORE, 0, STORE, 1]);
@@ -102,7 +102,7 @@ test("cache가 없는 식도 두 trigger가 같은 leaf를 읽으면 두 자리�
   assert.deepEqual(leaves, [0, 0]);
 });
 
-test("reevaluate는 바뀐 leaf 자리도 바뀐 입력 자리도 없으면 세지 않고 지난 값을 돌려준다", () => {
+test("reevaluate는 바뀐 leaf 자리도 바뀐 입력 자리도 없으면 평가하지 않고 지난 값을 돌려준다", () => {
   const pool = poolOf(createLeafStoreSubject([1, 2]), [SUM]);
   const { exprInstanceIndex } = evaluated(pool, 0, [STORE, 0, STORE, 1]);
   const runs = countRuns(pool);
@@ -113,7 +113,7 @@ test("reevaluate는 바뀐 leaf 자리도 바뀐 입력 자리도 없으면 세�
   assert.equal(runs(), 0);
 });
 
-test("reevaluate는 cache가 없는 식을 처음부터 다시 센다", () => {
+test("reevaluate는 cache가 없는 식을 처음부터 다시 평가한다", () => {
   const store = createLeafStoreSubject([1, 2]);
   const pool = poolOf(store, [SUM]);
   const { exprInstanceIndex } = evaluated(pool, 0, [STORE, 0, STORE, 1]);
@@ -122,7 +122,7 @@ test("reevaluate는 cache가 없는 식을 처음부터 다시 센다", () => {
   assert.equal(pool.reevaluate(exprInstanceIndex, 0b01, 0, 3, []), 12);
 });
 
-test("reevaluate는 cache가 있는 식에서 바뀐 trigger가 든 부분식만 다시 센다", () => {
+test("reevaluate는 cache가 있는 식에서 바뀐 trigger가 든 부분식만 다시 평가한다", () => {
   // c(trigger 2)만 바뀌었다고 넘긴다. 알리지 않고 a도 바꿔, (a + b)를 cache에서 꺼내는지 본다.
   const store = createLeafStoreSubject([1, 2, 5, 3]);
   const pool = poolOf(store, [PRODUCT]);
@@ -150,7 +150,7 @@ test("setInputValue는 입력 자리의 값이 지난 값과 다를 때만 true�
   assert.equal(pool.setInputValue(exprInstanceIndex, 0, 5), false);
   assert.equal(pool.setInputValue(exprInstanceIndex, 0, Number.NaN), true);
   assert.equal(pool.setInputValue(exprInstanceIndex, 0, Number.NaN), false, "NaN이 그대로면 같다");
-  assert.equal(pool.evaluate(exprInstanceIndex, []), Number.NaN, "담은 입력 값으로 센다");
+  assert.equal(pool.evaluate(exprInstanceIndex, []), Number.NaN, "담은 입력 값으로 평가한다");
 });
 
 test("writeResult는 연결한 결과 leaf에 기록하고 통지하지 않는다", () => {
@@ -307,7 +307,7 @@ test("eagerInputCountOf는 계산 식이면 입력 수, 삼항이면 cond가 식
 
   assert.equal(pool.eagerInputCountOf(calc), 1);
   assert.equal(pool.eagerInputCountOf(exprCond), 1);
-  assert.equal(pool.eagerInputCountOf(leafCond), 0, "갈래는 고를 때 연결하므로 세지 않는다");
+  assert.equal(pool.eagerInputCountOf(leafCond), 0, "갈래는 고를 때 연결하므로 수에 들지 않는다");
 });
 
 test("inputGlobalExprIndexAt은 계산 식이면 inputs의 그 자리, 삼항이면 그 자리 피연산자의 식이다", () => {

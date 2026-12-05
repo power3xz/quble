@@ -53,7 +53,7 @@ test("건너뛸 부분식도 READ_LEAF나 ELEM_AT도 없는 식의 인스턴스�
   assert.equal(cachedExprInstances(), 2);
 });
 
-test("pivot이 바뀌면 모든 행이 새 요소의 값으로 다시 센다", () => {
+test("pivot이 바뀌면 모든 행이 새 요소의 값으로 다시 평가한다", () => {
   const { texts, apply } = render();
   apply((ctx) => ctx.set(ctx.props.pivot, 2));
   assert.deepEqual(texts(), ["-20", "-10", "0"]);

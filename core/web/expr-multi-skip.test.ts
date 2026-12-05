@@ -70,7 +70,7 @@ test("a와 c가 함께 바뀌면 둘 다 품지 않은 d + e만 건너뛴다", (
   assert.equal(writeCount(), 1);
 });
 
-test("a와 b가 함께 바뀌면 같은 부분식이라 d + e를 건너뛰고 한 번만 센다", () => {
+test("a와 b가 함께 바뀌면 같은 부분식이라 d + e를 건너뛰고 한 번만 평가한다", () => {
   const { store, text, writeCount, readsDuring } = instantiate();
   const reads = readsDuring(() =>
     store.batch(() => {
@@ -83,7 +83,7 @@ test("a와 b가 함께 바뀌면 같은 부분식이라 d + e를 건너뛰고 �
   assert.equal(writeCount(), 1);
 });
 
-test("a와 d가 함께 바뀌면 건너뛸 부분식이 없어 처음부터 센다", () => {
+test("a와 d가 함께 바뀌면 건너뛸 부분식이 없어 처음부터 평가한다", () => {
   const { store, text, readsDuring } = instantiate();
   const reads = readsDuring(() =>
     store.batch(() => {

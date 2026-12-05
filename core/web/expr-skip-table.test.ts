@@ -109,7 +109,7 @@ test("배열 인덱스 접근의 요소 칸을 읽는 명령(READ_LEAF)도 trigg
 
 test("mightSkip은 바뀐 trigger에 따라 건너뛸 부분식이 생길 수 있을 때만 참이다", () => {
   assert.equal(tableOf(MIXED).mightSkip, true);
-  // a - b: 어느 쪽이 바뀌어도 식 전체를 다시 센다.
+  // a - b: 어느 쪽이 바뀌어도 식 전체를 다시 평가한다.
   assert.equal(tableOf(bytes(v(0), v(1), EXPR_SUB)).mightSkip, false);
 });
 
@@ -122,7 +122,7 @@ test("hasIndexAccess는 식에 READ_LEAF나 ELEM_AT이 있을 때만 참이다",
   assert.equal(tableOf(MIXED).hasIndexAccess, false);
 });
 
-test("ELEM_AT은 배열의 길이 칸을 읽는 trigger다 - 길이 칸이 바뀌면 인덱스 식을 건너뛰고 ELEM_AT만 다시 센다", () => {
+test("ELEM_AT은 배열의 길이 칸을 읽는 trigger다 - 길이 칸이 바뀌면 인덱스 식을 건너뛰고 ELEM_AT만 다시 평가한다", () => {
   // 주소 식 rows[pivot + 1]
   //   위치  0             3              6                8    9
   //         LOAD_VAR rows LOAD_VAR pivot LOAD_SMALL_INT 1 ADD  ELEM_AT
@@ -244,7 +244,7 @@ test("trigger가 여러 위치에서 읽히면 모든 위치가 함께 바뀐 �
 });
 
 test("어느 trigger가 바뀌어도 건너뛸 부분식이 없어도 표를 만든다", () => {
-  // a - b: 어느 쪽이 바뀌어도 식 전체를 다시 센다. 잎은 읽는 비용이 cache와 같아 건너뛰지 않는다.
+  // a - b: 어느 쪽이 바뀌어도 식 전체를 다시 평가한다. 잎은 읽는 비용이 cache와 같아 건너뛰지 않는다.
   assert.deepEqual(tableOf(bytes(v(0), v(1), EXPR_SUB)).triggerNumberToSkipPastOps, [{}, {}]);
   // a > 50: trigger가 하나라 모든 연산이 그 trigger를 품는다.
   assert.deepEqual(tableOf(bytes(v(0), EXPR_LOAD_SMALL_INT, 50, EXPR_GT)).triggerNumberToSkipPastOps, [{}]);
@@ -254,7 +254,7 @@ test("어느 trigger가 바뀌어도 건너뛸 부분식이 없어도 표를 만
 
 test("서로 다른 trigger가 같은 칸을 가리키면 위치를 합쳐 표를 만든다", () => {
   const table = tableOf(MIXED);
-  // d(11)와 e(14)가 같은 칸이면 (a + b) * c(0~10)만 건너뛰고, d + e는 다시 센다.
+  // d(11)와 e(14)가 같은 칸이면 (a + b) * c(0~10)만 건너뛰고, d + e는 다시 평가한다.
   assert.deepEqual(buildSkipPastOps(table, MIXED, Uint8Array.of(11, 14)), { 0: 10 });
 });
 
@@ -270,7 +270,7 @@ test("바뀐 trigger가 여럿이면 그 trigger들을 하나도 품지 않은 �
   const table = tableOf(MIXED);
   // a(0)와 c(7)는 (a + b) * c에 들어 있고 d + e(11~17)만 건너뛴다.
   assert.deepEqual(buildSkipPastOpsOfTriggers(table, MIXED, maskOf(0, 2)), { 11: 17 });
-  // a(0)와 d(11)면 (a + b) * c와 d + e를 모두 다시 센다.
+  // a(0)와 d(11)면 (a + b) * c와 d + e를 모두 다시 평가한다.
   assert.deepEqual(buildSkipPastOpsOfTriggers(table, MIXED, maskOf(0, 3)), {});
 });
 
@@ -283,7 +283,7 @@ test("같은 위치에서 끝 연산이 다르면 안쪽(작은) 끝 연산을 �
   // ((a + b) + c) + d
   //   위치  0          3          6    7          10   11         14
   //         LOAD_VAR a LOAD_VAR b ADD  LOAD_VAR c ADD  LOAD_VAR d ADD
-  // c가 바뀌면 { 0: 6 }, d가 바뀌면 { 0: 10 }이다. 둘이 함께 바뀌면 (a + b) + c는 c를 품어 다시 센다.
+  // c가 바뀌면 { 0: 6 }, d가 바뀌면 { 0: 10 }이다. 둘이 함께 바뀌면 (a + b) + c는 c를 품어 다시 평가한다.
   const expr = bytes(v(0), v(1), EXPR_ADD, v(2), EXPR_ADD, v(3), EXPR_ADD);
   const table = tableOf(expr);
   assert.deepEqual(table.triggerNumberToSkipPastOps[2], { 0: 6 });
@@ -331,7 +331,7 @@ test("trigger가 32개까지는 마지막 비트(31)까지 써서 표를 만든�
   const expr = sumTimesLast(32);
   const table = tableOf(expr);
   assert.equal(table.triggerNumberToInstrPoses.length, 32);
-  // v0과 v31이 바뀌면 곱 전체를 다시 세고 건너뛸 부분식이 없다.
+  // v0과 v31이 바뀌면 곱 전체를 다시 평가하고 건너뛸 부분식이 없다.
   assert.deepEqual(buildSkipPastOpsOfTriggers(table, expr, maskOf(0, 31)), {});
   // v31 하나만 바뀌면 합 전체(위치 0부터)를 건너뛴다.
   assert.deepEqual(Object.keys(buildSkipPastOpsOfTriggers(table, expr, maskOf(31))), ["0"]);

@@ -1,5 +1,5 @@
 // 식의 결과 leaf를 다른 식이 입력으로 읽는 경우 - 합성 인자로 식을 넘기면 자식 식이 부모 식의 결과 leaf를 읽는다. 둘 사이에
-// 값 입력 간선이 없어, 결과 leaf에 기록한 값도 통지 전 단계가 결과 leaf의 leaf 간선으로 이어 세어야 한다.
+// 값 입력 간선이 없어, 결과 leaf에 기록한 값도 통지 전 단계가 결과 leaf의 leaf 간선으로 이어 평가해야 한다.
 //
 // 식 바이트와 스코프를 직접 지어 store, 풀, 그래프를 VM으로 엮어 검증한다(컴파일러 없이).
 
@@ -23,7 +23,7 @@ const build = (vm: VM, globalExprIndex: number, pairs: number[], resultLeaf: num
   return exprInstanceIndex;
 };
 
-test("식의 결과 leaf를 읽는 식은 그 식의 입력이 바뀌면 다시 센다", () => {
+test("식의 결과 leaf를 읽는 식은 그 식의 입력이 바뀌면 다시 평가한다", () => {
   // A = leaf0 + leaf1 -> 결과 leaf 2. B = leaf2 + leaf1 -> 결과 leaf 3.
   const vm = vmOf([1, 2, 0, 0], [ADD, ADD]);
   const { store } = vm;
@@ -58,7 +58,7 @@ test("앞 식과 결과 leaf를 읽는 식이 같은 입력 leaf를 읽어 한 f
   assert.deepEqual(notified, [11]);
 });
 
-test("결과 leaf를 두 단계 건너 읽어도 센다", () => {
+test("결과 leaf를 두 단계 건너 읽어도 평가한다", () => {
   // A = leaf0 + leaf1 -> 2, B = leaf2 + leaf1 -> 3, C = leaf3 + leaf1 -> 4.
   const vm = vmOf([1, 2, 0, 0, 0], [ADD, ADD, ADD]);
   const { store } = vm;

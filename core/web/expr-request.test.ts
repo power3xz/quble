@@ -184,7 +184,7 @@ test("평가하지 않은 식 인스턴스는 바뀐 leaf 자리 비트를 남�
     store.set(COND_LEAF, true);
     store.set(VALUE_LEAF, 3);
   });
-  assert.equal(store.get(body.resultLeaf), 10, "비트가 남은 body는 다시 셀 목록에 넣지 않는다");
+  assert.equal(store.get(body.resultLeaf), 10, "비트가 남은 body는 다시 평가할 목록에 넣지 않는다");
 
   reattach(body.exprInstanceIndex);
 

@@ -549,7 +549,7 @@ export class RuntimeInterpreter {
         }
         case OP_PUSH_EXPR: {
           // 식으로 넘긴 인자. 식 인스턴스를 부모 가지에 싣고 그 결과 leaf를 STORE 슬롯으로 자식에 넘긴다. 자식은 일반
-          // leaf처럼 읽고 구독한다 - 식이 바뀌면 결과 leaf에 쓰이고, 자식 식이 읽으면 flush가 이어서 센다.
+          // leaf처럼 읽고 구독한다 - 식이 바뀌면 결과 leaf에 쓰이고, 자식 식이 읽으면 flush가 이어서 평가한다.
           const { exprInstanceIndex, value } = vm.addExprInstance(
             vm.globalExprIndexOf(compId, u8at()),
             argumentSourcePairs,
@@ -861,7 +861,7 @@ export class RuntimeInterpreter {
   };
 
   // IF_EXPR opcode 처리 - 연산자가 붙은 조건(BYTECODE.md #5.2). 식의 결과를 담을 파생 칸을 하나
-  // 잡고, 식이 읽는 칸들을 구독해 하나라도 바뀌면 다시 세어 그 칸에 넣는다. 분기는 그 칸 하나만
+  // 잡고, 식이 읽는 칸들을 구독해 하나라도 바뀌면 다시 평가해 그 칸에 넣는다. 분기는 그 칸 하나만
   // 보므로 그 뒤는 IF와 같다.
   runIfExpr = (
     vm: VM,
@@ -876,7 +876,7 @@ export class RuntimeInterpreter {
   ): number => {
     const localExprIndex = vm.code[pc++];
     const globalExprIndex = vm.globalExprIndexOf(compId, localExprIndex);
-    // 식이 읽는 칸이 바뀌면 식을 다시 센 값을 구독 층이 결과 leaf(condLeafIndex)에 write한다. 그 값이 바뀌면
+    // 식이 읽는 칸이 바뀌면 식을 다시 평가한 값을 구독 층이 결과 leaf(condLeafIndex)에 write한다. 그 값이 바뀌면
     // 아래 buildIfBlock이 건 통지 구독이 불려 가지를 바꾼다 - 두 단계인 이유는 감시 칸과 조건 칸이 다르기
     // 때문이다. 파생 구독은 부모 가지에 실어 생애를 함께 한다. 결과 leaf는 식의 첫 값으로 잡으므로 식을 센
     // 뒤에 만들어 연결한다.
@@ -909,7 +909,7 @@ export class RuntimeInterpreter {
   // 구독을 걸어 swap한다.
   //
   // 둘의 차이는 조건 칸을 어디서 얻느냐뿐이다 - IF는 부모 슬롯을 그대로 쓰고, IF_EXPR은 식을
-  // 세어 넣은 파생 칸을 쓴다. 그래서 그 칸과 초기값만 받는다.
+  // 평가해 넣은 파생 칸을 쓴다. 그래서 그 칸과 초기값만 받는다.
   //
   // @param pc             가지 첫 op(조건 operand 직후)
   // @param condLeafIndex  조건을 담은 칸. CONST 조건이면 -1(구독 없음)

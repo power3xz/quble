@@ -33,12 +33,12 @@ const instantiate = (props: { count: number; limit: number; isPaid: boolean; not
 
 const base = { count: 3, limit: 5, isPaid: true, note: "hello", tags: ["a", "b"] };
 
-test("보간이 산술 식을 센다", () => {
+test("보간이 산술 식을 평가한다", () => {
   const { textOf } = instantiate(base);
   assert.equal(textOf("arith"), "6", "count * 2");
 });
 
-test("보간이 두 칸을 참조하는 식을 센다", () => {
+test("보간이 두 칸을 참조하는 식을 평가한다", () => {
   const { textOf } = instantiate(base);
   assert.equal(textOf("mixed"), "8", "count + limit");
 });
@@ -48,7 +48,7 @@ test("보간이 비교 식을 bool로 찍는다", () => {
   assert.equal(textOf("cmp"), "false", "3 > 5");
 });
 
-test("보간이 문자열/배열 길이를 센다", () => {
+test("보간이 문자열/배열 길이를 평가한다", () => {
   const { textOf } = instantiate(base);
   assert.equal(textOf("strlen"), "5", "note.length");
   assert.equal(textOf("arrlen"), "2", "tags.length");
@@ -70,7 +70,7 @@ test("식이 읽는 칸이 바뀌면 보간이 따라온다", () => {
 test("한 식이 참조하는 두 칸을 각각 구독한다", () => {
   const { textOf, set } = instantiate(base);
   set(LEAF.limit, 1); // count는 그대로 3
-  assert.equal(textOf("mixed"), "4", "limit만 바뀌어도 다시 센다");
+  assert.equal(textOf("mixed"), "4", "limit만 바뀌어도 다시 평가한다");
   assert.equal(textOf("cmp"), "true", "3 > 1");
 });
 
@@ -80,14 +80,14 @@ test("문자열 길이는 값 칸을 구독해 바뀔 때 다시 잰다", () => 
   assert.equal(textOf("strlen"), "2");
 });
 
-test("전역 속성값이 식을 센다", () => {
+test("전역 속성값이 식을 평가한다", () => {
   const { host } = instantiate(base);
   const el = host.querySelector("[title]") as HTMLElement;
   assert.equal(el.id, "30", "id={count * 10}");
   assert.equal(el.getAttribute("title"), "true", "title={isPaid}");
 });
 
-test("컴포넌트 속성값이 식을 센다", () => {
+test("컴포넌트 속성값이 식을 평가한다", () => {
   const { host } = instantiate(base);
   const el = host.querySelector("[data-n]") as HTMLElement;
   assert.equal(el.getAttribute("data-n"), "2", "count - 1");

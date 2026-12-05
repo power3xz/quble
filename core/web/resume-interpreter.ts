@@ -771,7 +771,7 @@ export class ResumeInterpreter {
     );
   };
 
-  // IF_EXPR - 식의 결과를 담을 파생 칸을 잡고, 식이 읽는 칸을 구독해 다시 센다. 그 뒤는 IF와 같다.
+  // IF_EXPR - 식의 결과를 담을 파생 칸을 잡고, 식이 읽는 칸을 구독해 다시 평가한다. 그 뒤는 IF와 같다.
   runIfExpr = (
     vm: VM,
     pc: number,

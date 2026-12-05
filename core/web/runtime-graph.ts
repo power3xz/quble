@@ -96,22 +96,22 @@ export class RuntimeGraph {
   //   (a + b) * a 에서 trigger 자리가 [a, b, a]면 leafIncoming[node] = [a, b, a], leafOutgoing[a] = node
   private leafIncoming: Array<number[] | undefined> = [];
   private leafOutgoing: Array<number | Set<number> | undefined> = [];
-  // 노드 번호로 인덱싱한다. 마지막으로 센 뒤 leaf가 바뀐 leaf 간선 자리의 비트다. 자리 n의 leaf가 바뀌면 n번 비트를
-  // 켠다(markLeafChanged). 셀 때 꺼내 0으로 지우고 노드 평가에 넘긴다. 평가 대상이 아니라 세지 않은 노드는 비트가
-  // 다음에 셀 때까지 남는다. 한 번도 켜지 않은 노드는 undefined다.
+  // 노드 번호로 인덱싱한다. 마지막으로 평가한 뒤 leaf가 바뀐 leaf 간선 자리의 비트다. 자리 n의 leaf가 바뀌면 n번 비트를
+  // 켠다(markLeafChanged). 평가할 때 꺼내 0으로 지우고 노드 평가에 넘긴다. 평가 대상이 아니라 평가하지 않은 노드는
+  // 비트가 다음에 평가할 때까지 남는다. 한 번도 켜지 않은 노드는 undefined다.
   private changedLeafPositions: number[] = [];
-  // markLeafChanged가 낡음 표시를 켠 노드. recountMarked가 세고 비운다. 배열을 만들지 않고 비우며 재사용한다.
+  // markLeafChanged가 낡음 표시를 켠 노드. evaluateMarked가 평가하고 비운다. 배열을 만들지 않고 비우며 재사용한다.
   private marked: number[] = [];
   // 노드 번호로 인덱싱한다. 노드 종류(NODE_CALC, NODE_TERNARY)다. createNode가 기록한다.
   private kinds: TNodeKind[] = [];
-  // 다시 센 계산 식이 읽은 leaf가 달라진 자리([자리, leafIndex, ...]). 풀의 reevaluate가 채우면 곧바로 leaf 간선을
-  // 고친다. 셀 때마다 배열을 만들지 않고 비우며 재사용한다.
+  // 다시 평가한 계산 식이 읽은 leaf가 달라진 자리([자리, leafIndex, ...]). 풀의 reevaluate가 채우면 곧바로 leaf 간선을
+  // 고친다. 평가할 때마다 배열을 만들지 않고 비우며 재사용한다.
   private rereadLeaves: number[] = [];
-  // 다시 센 값이 지난 값과 달라진 노드. 처음 센 노드는 넣지 않는다 - 그 값은 아직 아무도 보지 않았다. 결과 leaf에는
-  // 셀 때 이미 기록했다. VM이 읽어 그 결과 leaf를 읽는 노드를 표시하거나 통지하고 비운다.
+  // 다시 평가한 값이 지난 값과 달라진 노드. 처음 평가한 노드는 넣지 않는다 - 그 값은 아직 아무도 보지 않았다. 결과
+  // leaf에는 평가할 때 이미 기록했다. VM이 읽어 그 결과 leaf를 읽는 노드를 표시하거나 통지하고 비운다.
   readonly changedNodes: number[] = [];
-  // 노드가 가리키는 식 인스턴스. 그래프는 노드를 만들 때 식 인스턴스를 만들고(create), 낡은 노드를 셀 때 계산 식이면
-  // evaluate나 reevaluate를, 삼항이면 operandValue를 호출한다. 다시 센 값이 바뀌면 writeResult를, 노드를 반납할 때
+  // 노드가 가리키는 식 인스턴스. 그래프는 노드를 만들 때 식 인스턴스를 만들고(create), 낡은 노드를 평가할 때 계산 식이면
+  // evaluate나 reevaluate를, 삼항이면 operandValue를 호출한다. 다시 평가한 값이 바뀌면 writeResult를, 노드를 반납할 때
   // free를 호출한다.
   private exprs: TNodeExprs;
 
@@ -120,8 +120,8 @@ export class RuntimeGraph {
   }
 
   // (globalExprIndex, scopeUid)로 공유 중인 노드를 찾아 돌려준다. 없으면 만들어(createNode) 공유 표에 올린다. VM이
-  // 여러 행이 함께 쓰는 식을 실을 때와, 그래프가 입력 노드를 연결할 때(linkInput) 호출한다. 아직 세지 않은 노드를
-  // 찾아도, 붙드는 쪽이 요청할 때 낡음 표시로 센다.
+  // 여러 행이 함께 쓰는 식을 실을 때와, 그래프가 입력 노드를 연결할 때(linkInput) 호출한다. 아직 평가하지 않은 노드를
+  // 찾아도, 붙드는 쪽이 요청할 때 낡음 표시를 보고 평가한다.
   nodeOf = (globalExprIndex: number, pairs: TScope, scopeUid: number): number => {
     const shared = this.exprs.findShared(globalExprIndex, scopeUid);
     if (shared !== NOT_SHARED) {
@@ -134,8 +134,8 @@ export class RuntimeGraph {
 
   // 식 인스턴스를 만들어 노드로 더한다. 공유 표에 올리지 않는다 - 행마다 값이 달라 공유할 것이 없는 식을 VM이 실을 때
   // 호출한다. 아직 observer도 값 입력으로 읽는 노드도 없다 - 붙드는 쪽이 observer 간선이나 값 입력 간선의 addEdge를
-  // 호출한다. 노드 종류를 기록하고 낡음 표시를 켠 뒤, 셀 때마다 읽는 입력(계산 식의 입력, 삼항의 cond)을 연결한다.
-  // 삼항의 갈래는 고를 때 연결한다(chooseBranch). 세지 않는다 - 처음 요청할 때 센다.
+  // 호출한다. 노드 종류를 기록하고 낡음 표시를 켠 뒤, 평가할 때마다 읽는 입력(계산 식의 입력, 삼항의 cond)을
+  // 연결한다. 삼항의 갈래는 고를 때 연결한다(chooseBranch). 평가하지 않는다 - 처음 요청할 때 평가한다.
   createNode = (globalExprIndex: number, pairs: TScope, scopeUid: number): number => {
     const node = this.exprs.create(globalExprIndex, pairs, scopeUid);
     this.kinds[node] = this.exprs.kindOf(node);
@@ -148,7 +148,7 @@ export class RuntimeGraph {
   };
 
   // node의 입력 자리 position에 입력 노드를 연결해 그 번호를 돌려준다. 입력 노드는 다른 식들도 읽을 수 있어 늘
-  // 공유한다(nodeOf). 값 입력 간선을 걸어 붙든다. 세지 않는다 - node가 셀 때 요청한다.
+  // 공유한다(nodeOf). 값 입력 간선을 걸어 붙든다. 평가하지 않는다 - node를 평가할 때 요청한다.
   private linkInput = (node: number, position: number): number => {
     const inputGlobalExprIndex = this.exprs.inputGlobalExprIndexAt(node, position);
     const input = this.nodeOf(
@@ -248,11 +248,11 @@ export class RuntimeGraph {
 
   // node의 leaf 간선에서 leafIndex인 자리의 비트를 켠다. 같은 leaf를 두 자리가 읽으면(부모가 같은 leaf를 두 prop으로
   // 넘긴 경우) 두 비트를 켠다. 비트가 0이었으면 낡음 표시를 켜고 marked에 넣고, 그 값을 읽는 노드로 표시를 올린다.
-  // 입력 노드의 새 값은 아직 몰라 위로는 비트를 켜지 않는다 - 셀 때 입력 값을 비교한다.
+  // 입력 노드의 새 값은 아직 몰라 위로는 비트를 켜지 않는다 - 평가할 때 입력 값을 비교한다.
   //
-  // 비트가 0이 아니던 노드는 이미 marked에 있거나, 앞선 flush에서 평가 대상이 아니라 세지 않고 쉬는 노드다. 둘 다
-  // 다시 넣지 않는다 - 쉬는 노드는 다시 붙을 때 센다. 낡음 표시만 켜져 있던 노드는 비트가 0이라 다시 든다. 셀 때
-  // 표시를 지우므로 두 번 세지 않는다.
+  // 비트가 0이 아니던 노드는 이미 marked에 있거나, 앞선 flush에서 평가 대상이 아니라 평가하지 않고 쉬는 노드다. 둘 다
+  // 다시 넣지 않는다 - 쉬는 노드는 다시 붙을 때 평가한다. 낡음 표시만 켜져 있던 노드는 비트가 0이라 다시 든다. 평가할
+  // 때 표시를 지우므로 두 번 평가하지 않는다.
   private markReader = (node: number, leafIndex: number): void => {
     const leaves = this.leafIncoming[node] as number[];
     const previous = this.changedLeafPositionsOf(node);
@@ -270,12 +270,12 @@ export class RuntimeGraph {
     }
   };
 
-  // marked의 노드를 요청해 평가 대상이면 센다. 세고 나면 marked를 비운다. 노드 평가가 throw해도 나머지를 모두 센 뒤
-  // 첫 예외를 다시 throw한다 - 이미 바뀐 leaf를 읽는 노드를 세다 말면 화면이 값을 따라오지 못한다.
+  // marked의 노드를 요청해 평가 대상이면 평가한다. 평가하고 나면 marked를 비운다. 노드 평가가 throw해도 나머지를 모두
+  // 평가한 뒤 첫 예외를 다시 throw한다 - 이미 바뀐 leaf를 읽는 노드를 평가하다 말면 화면이 값을 따라오지 못한다.
   //
-  // observer가 없는 노드(입력으로만 읽힘)는 요청하지 않는다. 그 값을 읽는 노드가 셀 때 요청하고, 삼항이 고르지 않은
-  // 갈래면 세지 않는다. 앞선 요청이 재귀로 이미 센 노드는 낡음 표시가 지워져 다시 세지 않는다.
-  recountMarked = (): void => {
+  // observer가 없는 노드(입력으로만 읽힘)는 요청하지 않는다. 그 값을 읽는 노드를 평가할 때 요청하고, 삼항이 고르지 않은
+  // 갈래면 평가하지 않는다. 앞선 요청이 재귀로 이미 평가한 노드는 낡음 표시가 지워져 다시 평가하지 않는다.
+  evaluateMarked = (): void => {
     const { marked } = this;
     let failed = false;
     let firstError: unknown;
@@ -336,7 +336,7 @@ export class RuntimeGraph {
     this.stale[node] = false;
   };
 
-  // 노드의 값. 노드(식 인스턴스)가 마지막으로 센 값이다. 노드 번호를 반납하기 전에 setValue(node, undefined)로 지워,
+  // 노드의 값. 노드(식 인스턴스)를 마지막으로 평가한 값이다. 노드 번호를 반납하기 전에 setValue(node, undefined)로 지워,
   // 번호를 재사용한 노드가 옛 값을 물려받지 않고 반납한 값을 붙들지도 않게 한다.
   valueOf = (node: number): unknown => this.values[node];
 
@@ -348,7 +348,7 @@ export class RuntimeGraph {
   // 받으려고 호출한다 - 만드는 가지는 곧 보일 가지라 값이 꼭 있어야 한다. 평가하다 throw하면 그대로 throw한다.
   freshValueOf = (node: number): unknown => {
     if (this.isStale(node)) {
-      this.recount(node);
+      this.evaluateNode(node);
     }
     return this.values[node];
   };
@@ -424,7 +424,7 @@ export class RuntimeGraph {
     }
   };
 
-  // 노드가 평가 대상이면 true를 돌려준다. 평가 대상이고 낡았으면 평가한다(recount). 평가 대상이 아니면 평가하지 않고
+  // 노드가 평가 대상이면 true를 돌려준다. 평가 대상이고 낡았으면 평가한다(evaluateNode). 평가 대상이 아니면 평가하지 않고
   // 낡음 표시를 그대로 둔다 - 나중에 평가 대상이 될 때 그 표시로 평가한다. 값은 valueOf로 읽는다.
   //
   // 노드를 observe하는 블록 노드가 있으면 그중 하나라도 평가 대상이어야 평가 대상이다(isBlockNodeActive). observer
@@ -435,7 +435,7 @@ export class RuntimeGraph {
       return false;
     }
     if (this.isStale(node)) {
-      this.recount(node);
+      this.evaluateNode(node);
     }
     return true;
   };
@@ -470,34 +470,34 @@ export class RuntimeGraph {
     return ownIncoming === undefined || this.isBlockNodeActive(ownIncoming[0]);
   };
 
-  // 낡음 표시와 바뀐 leaf 자리 비트를 지우고 노드를 세어 값을 기록한다. 세기 전에 지워, throw해도 다음 flush로 남지
-  // 않는다. leaf 간선이 아직 없으면 처음 세는 것이다.
+  // 낡음 표시와 바뀐 leaf 자리 비트를 지우고 노드를 평가해 값을 기록한다. 평가하기 전에 지워, throw해도 다음 flush로
+  // 남지 않는다. leaf 간선이 아직 없으면 처음 평가하는 것이다.
   //
-  // 다시 센 값이 바뀌었으면 곧바로 결과 leaf에 기록하고(writeResult) changedNodes에 넣는다. 곧바로 기록해야 같은 round에
-  // 뒤이어 세는 노드가 그 결과 leaf의 새 값을 읽는다. NaN이 그대로면 바뀌지 않은 것이다 - !==로 비교하면 NaN끼리도
-  // 달라 셀 때마다 결과 leaf에 기록하고 통지한다.
-  private recount = (node: number): void => {
+  // 다시 평가한 값이 바뀌었으면 곧바로 결과 leaf에 기록하고(writeResult) changedNodes에 넣는다. 곧바로 기록해야 같은
+  // round에 뒤이어 평가하는 노드가 그 결과 leaf의 새 값을 읽는다. NaN이 그대로면 바뀌지 않은 것이다 - !==로 비교하면
+  // NaN끼리도 달라 평가할 때마다 결과 leaf에 기록하고 통지한다.
+  private evaluateNode = (node: number): void => {
     const changedLeafPositions = this.changedLeafPositionsOf(node);
     const previous = this.values[node];
-    const isFirstCount = this.leafIncoming[node] === undefined;
+    const isFirstEvaluation = this.leafIncoming[node] === undefined;
     this.stale[node] = false;
     this.changedLeafPositions[node] = 0;
     let value: unknown;
     if (this.kinds[node] === NODE_TERNARY) {
       value = this.chooseBranch(node);
-    } else if (isFirstCount) {
+    } else if (isFirstEvaluation) {
       value = this.evaluateCalc(node);
     } else {
       value = this.reevaluateCalc(node, changedLeafPositions, previous);
     }
     this.values[node] = value;
-    if (!isFirstCount && !Object.is(value, previous)) {
+    if (!isFirstEvaluation && !Object.is(value, previous)) {
       this.exprs.writeResult(node, value);
       this.changedNodes.push(node);
     }
   };
 
-  // 계산 식을 처음 센다. 입력을 모두 요청해 그 값을 풀에 담고, trigger 수 길이의 leaf 목록을 잡아 풀이 채우게 한 뒤
+  // 계산 식을 처음 평가한다. 입력을 모두 요청해 그 값을 풀에 담고, trigger 수 길이의 leaf 목록을 잡아 풀이 채우게 한 뒤
   // 그 목록으로 leaf 간선을 건다.
   private evaluateCalc = (node: number): unknown => {
     this.requestInputs(node);
@@ -507,11 +507,11 @@ export class RuntimeGraph {
     return value;
   };
 
-  // 계산 식을 다시 센다. 입력을 모두 요청해 값이 바뀐 입력 자리를 비트로 모으고, 풀이 다시 세며 읽은 leaf가 달라진
-  // 자리(rereadLeaves)의 leaf 간선을 고친다.
+  // 계산 식을 다시 평가한다. 입력을 모두 요청해 값이 바뀐 입력 자리를 비트로 모으고, 풀이 다시 평가하며 읽은 leaf가
+  // 달라진 자리(rereadLeaves)의 leaf 간선을 고친다.
   private reevaluateCalc = (node: number, changedLeafPositions: number, previous: unknown): unknown => {
     const changedInputPositions = this.requestInputs(node);
-    // 입력을 요청하다 다른 노드를 세며 이 배열을 사용했을 수 있어, 입력을 요청한 뒤에 비운다.
+    // 입력을 요청하다 다른 노드를 평가하며 이 배열을 사용했을 수 있어, 입력을 요청한 뒤에 비운다.
     const rereadLeaves = this.rereadLeaves;
     rereadLeaves.length = 0;
     const value = this.exprs.reevaluate(node, changedLeafPositions, changedInputPositions, previous, rereadLeaves);
@@ -521,7 +521,7 @@ export class RuntimeGraph {
     return value;
   };
 
-  // 계산 식의 입력 노드를 모두 요청해(낡았으면 센다) 그 값을 입력 자리마다 풀에 담고(setInputValue), 값이 바뀐 입력
+  // 계산 식의 입력 노드를 모두 요청해(낡았으면 평가한다) 그 값을 입력 자리마다 풀에 담고(setInputValue), 값이 바뀐 입력
   // 자리를 비트로 돌려준다. 입력이 32개를 넘으면 자리 비트가 겹치지만 0인지는 맞다.
   private requestInputs = (node: number): number => {
     const inputEdges = this.incoming[EDGE_INPUT][node];
@@ -540,11 +540,11 @@ export class RuntimeGraph {
     return changedInputPositions;
   };
 
-  // 삼항을 센다. cond 값으로 갈래를 고르고 고른 갈래의 값을 돌려준다. 고르지 않은 갈래는 꺼내지 않아 세지 않는다.
+  // 삼항을 평가한다. cond 값으로 갈래를 고르고 고른 갈래의 값을 돌려준다. 고르지 않은 갈래는 꺼내지 않아 평가하지 않는다.
   // leaf 간선은 [cond, 참 갈래, 거짓 갈래] 자리로 두고, 고르지 않은 갈래의 자리는 -1로 지운다.
   //   ok ? price * 2 : row.x 에서 ok가 true면 참 갈래만 꺼내고 leaf 간선 [ok의 leaf, -1, -1]
   private chooseBranch = (node: number): unknown => {
-    // leaf 간선이 아직 없으면 처음 세는 것이다. 세 자리를 모두 비운 목록으로 시작한다.
+    // leaf 간선이 아직 없으면 처음 평가하는 것이다. 세 자리를 모두 비운 목록으로 시작한다.
     if (this.leafIncoming[node] === undefined) {
       this.setLeafEdges(node, [-1, -1, -1]);
     }
@@ -558,8 +558,8 @@ export class RuntimeGraph {
 
   // 삼항의 입력 자리 position의 값. 식인 피연산자는 입력 노드를 요청해 그 값을 읽는다. 상수와 잎은 풀에서 값을 꺼내고,
   // 잎이 읽는 leaf로 그 자리의 leaf 간선을 건다. 처음 고른 갈래라 입력 노드를 아직 연결하지 않았으면 먼저 연결하고,
-  // 요청하다 throw하면 간선을 지워 반납한다(removeEdge) - 남겨 두면 세다 만 노드가 낡음 표시 없이 남아 다시 고를 때
-  // 세지 않는다.
+  // 요청하다 throw하면 간선을 지워 반납한다(removeEdge) - 남겨 두면 평가하다 만 노드가 낡음 표시 없이 남아 다시 고를
+  // 때 평가하지 않는다.
   private operandValue = (node: number, position: number): unknown => {
     // 자리에 leaf 간선이 있으면 store leaf를 읽는 잎이다. 잎이 읽는 leaf는 scope로 정해져 바뀌지 않아 간선을
     // 그대로 두고 값만 꺼낸다. 식인 피연산자의 자리는 늘 -1이다.

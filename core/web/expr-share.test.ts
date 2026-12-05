@@ -131,7 +131,7 @@ test("행을 제거하면 그 행이 쓰던 식 인스턴스를 반납하고 다
 });
 
 // 픽스처(expr_share_hidden): 행마다 `@if (row > limit) { ${rate * 2} }`. rate * 2는 컴포넌트 전체가 공유한다.
-// ADD는 행 20(row > limit이면 켜진다)을 더한다. rateReads는 add 뒤로 식이 rate leaf를 읽은 횟수다 - 식을 세면 읽는다.
+// ADD는 행 20(row > limit이면 켜진다)을 더한다. rateReads는 add 뒤로 식이 rate leaf를 읽은 횟수다 - 식을 평가하면 읽는다.
 const instantiateHidden = (limit: number) => {
   let rateLeafIndex: number | undefined;
   const handlers: THandlers = {
@@ -160,7 +160,7 @@ const instantiateHidden = (limit: number) => {
   };
 };
 
-test("공유한 식이 붙어 있으면 새 행은 식을 세지 않고 결과 leaf를 읽는다", () => {
+test("공유한 식이 붙어 있으면 새 행은 식을 평가하지 않고 결과 leaf를 읽는다", () => {
   const { add, rateReads, doubles } = instantiateHidden(0);
   assert.deepEqual(doubles(), ["200", "200"]);
 

@@ -33,7 +33,7 @@ type TComponentDef = {
   events: TEventEntry[];
   contexts: TEventEntry[];
   // 이 컴포넌트가 쓰는 표현식들(후위 표기 바이트). IF_EXPR의 expr_index(localExprIndex)가 이 배열의 인덱스.
-  // 삼항은 평가기가 세지 않아 길이 0이다.
+  // 삼항은 평가기가 평가하지 않아 길이 0이다.
   exprBytecodes: Uint8Array[];
   // 식마다 들어오는 입력. 인덱스가 localExprIndex다. 그래프 섹션에 없는 식은 입력이 없는 계산 식이다.
   exprInputs: TExprInputs[];

@@ -9,7 +9,7 @@ import {
   instrSize,
 } from "./expr-opcode.ts";
 
-// 식을 다시 셀 때, 바뀐 칸과 무관한 부분식을 계산하지 않고 지난번 값을 쓰려고 만드는 표.
+// 식을 다시 평가할 때, 바뀐 칸과 무관한 부분식을 계산하지 않고 지난번 값을 쓰려고 만드는 표.
 //
 // 표의 위치는 모두 식 바이트 안의 위치(0부터 센 바이트 번호)다. 명령은 opcode 1바이트에 operand가
 // 붙어, 예를 들어 LOAD_VAR는 3바이트를 차지한다. 식은 최대 255바이트(BYTECODE.md <EXPR> len:u8)라
@@ -84,11 +84,11 @@ export type TExprSkipTable = {
   // c=2가 바뀌면 0b101). 같은 식을 쓰는 인스턴스(@for 행마다 하나씩)가 같은 조합이면 같은 표를 쓰도록, 조합이
   // 처음 나올 때 buildSkipPastOpsOfTriggers가 담는다.
   triggerMaskToSkipPastOps: Map<number, TSkipPastOps>;
-  // 식에 READ_LEAF나 ELEM_AT이 있는가. 둘은 읽는 leaf가 실행 중에 정해지는 명령이라, 이 식만 다시 셀 때
+  // 식에 READ_LEAF나 ELEM_AT이 있는가. 둘은 읽는 leaf가 실행 중에 정해지는 명령이라, 이 식만 다시 평가할 때
   // 읽은 leaf가 바뀌었는지 비교해 구독을 옮긴다. 다른 명령이 읽는 leaf는 scope로 정해져 바뀌지 않는다.
   hasIndexAccess: boolean;
   // 바뀐 trigger에 따라 건너뛸 부분식이 생길 수 있는가. 어느 trigger가 바뀌어도 건너뛸 것이 없는 식(a - b, big > 50)은
-  // false고, 인스턴스가 cache를 두지 않고 처음부터 센다.
+  // false고, 인스턴스가 cache를 두지 않고 처음부터 평가한다.
   mightSkip: boolean;
 };
 
@@ -128,9 +128,9 @@ export const MAX_TRIGGERS = 32;
 
 // 어느 trigger가 바뀌어도 건너뛸 부분식이 없는 식(a - b, big > 50)도 표를 만든다. 그 표의 skipPastOps는
 // 모두 비어 있고 mightSkip이 false다. 식 층은 표로 그 식에 READ_LEAF와 ELEM_AT이 없는지(hasIndexAccess) 보고
-// 읽기를 모으지 않고 센다.
+// 읽기를 모으지 않고 평가한다.
 // trigger가 MAX_TRIGGERS개를 넘는 식은 trigger 번호표만 만들고 trigger별 skipPastOps는 만들지 않는다(mightSkip이
-// false다). 바뀐 trigger를 번호를 비트로 모은 32비트 정수로 다루기 때문이다. 그런 식은 늘 처음부터 센다.
+// false다). 바뀐 trigger를 번호를 비트로 모은 32비트 정수로 다루기 때문이다. 그런 식은 늘 처음부터 평가한다.
 export const buildSkipTable = (expr: Uint8Array): TExprSkipTable => {
   const len = expr.length;
   const sameStartOpChain = new Uint8Array(len).fill(CHAIN_END);
@@ -233,7 +233,7 @@ export const buildSkipTable = (expr: Uint8Array): TExprSkipTable => {
 // buildSkipTable이 trigger마다 부른다. trigger 여럿이 함께 바뀌는 경우는 buildSkipPastOpsOfTriggers가 맡는다.
 //
 // 위 식에서 d와 e를 읽는 위치가 함께 바뀌면 changedPositions = [11, 14]
-//   { 0: 10 }   (a + b) * c(0~10)는 건너뛰고, d + e는 d, e를 품어 다시 센다
+//   { 0: 10 }   (a + b) * c(0~10)는 건너뛰고, d + e는 d, e를 품어 다시 평가한다
 // 식에 없는 칸이면 changedPositions = []이고 식 전체를 건너뛴다. { 0: 18 }
 export const buildSkipPastOps = (
   table: TExprSkipTable,
@@ -257,7 +257,7 @@ export const buildSkipPastOps = (
     return op;
   };
 
-  // 식을 셀 때와 같은 순서로 앞에서부터 간다. 건너뛴 부분식의 안쪽은 들르지 않는다 - 평가할 때도
+  // 식을 평가할 때와 같은 순서로 앞에서부터 간다. 건너뛴 부분식의 안쪽은 들르지 않는다 - 평가할 때도
   // 들르지 않기 때문이다.
   const skipPastOps: TSkipPastOps = {};
   let pc = 0;
@@ -282,7 +282,7 @@ export const buildSkipPastOps = (
 // 위 식에서 trigger 번호는 a=0, b=1, c=2, d=3, e=4다.
 //   바뀐 trigger  changedTriggerMask  skipPastOps
 //   c             0b00100             { 0: 6, 11: 17 }   c만 바뀌면 a + b(0~6)와 d + e(11~17)를 건너뛴다
-//   a             0b00001             { 11: 17 }         a만 바뀌면 d + e를 건너뛴다. a + b는 a를 품어 다시 센다
+//   a             0b00001             { 11: 17 }         a만 바뀌면 d + e를 건너뛴다. a + b는 a를 품어 다시 평가한다
 //   a, c          0b00101             { 11: 17 }         a와 c가 함께 바뀌면 위 둘 모두에 있는 d + e만 건너뛴다
 //   a, d          0b01001             {}                 (a + b) * c는 a를, d + e는 d를 품어 건너뛸 것이 없다
 export const buildSkipPastOpsOfTriggers = (

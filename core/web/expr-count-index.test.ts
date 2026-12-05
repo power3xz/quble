@@ -28,12 +28,12 @@ test("회차 변수만 읽는 식은 회차 번호다", () => {
   assert.deepEqual(texts(host, ".lit-plain"), ["0", "1", "2"]);
 });
 
-test("회차 변수에 연산자를 붙인 식은 회차 번호로 센다", () => {
+test("회차 변수에 연산자를 붙인 식은 회차 번호로 평가한다", () => {
   const host = mount(compile(qubb)(0)(seed()));
   assert.deepEqual(texts(host, ".lit-add"), ["1", "2", "3"]);
 });
 
-test("속성 자리 식도 회차 번호로 센다", () => {
+test("속성 자리 식도 회차 번호로 평가한다", () => {
   const host = mount(compile(qubb)(0)(seed()));
   assert.deepEqual(
     [...host.querySelectorAll(".lit-attr")].map((el) => el.id),
@@ -41,7 +41,7 @@ test("속성 자리 식도 회차 번호로 센다", () => {
   );
 });
 
-test("@if 조건의 회차 변수도 회차 번호로 센다", () => {
+test("@if 조건의 회차 변수도 회차 번호로 평가한다", () => {
   const host = mount(compile(qubb)(0)(seed()));
   assert.equal(host.querySelectorAll(".lit-if").length, 1);
 });
@@ -51,7 +51,7 @@ test("회차 변수를 인덱스로 쓰면 그 회차의 요소를 읽는다", (
   assert.deepEqual(texts(host, ".lit-item"), ["a", "b", "c"]);
 });
 
-test("개수가 prop인 반복도 회차 번호로 센다", () => {
+test("개수가 prop인 반복도 회차 번호로 평가한다", () => {
   const host = mount(compile(qubb)(0)(seed()));
   assert.deepEqual(texts(host, ".var-add"), ["1", "2"]);
 });

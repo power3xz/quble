@@ -44,7 +44,7 @@ const render = () => {
   };
 };
 
-test("입력과 leaf가 번갈아 바뀌어도 맞게 센다", () => {
+test("입력과 leaf가 번갈아 바뀌어도 맞게 평가한다", () => {
   const { text, set } = render();
   assert.equal(text(), "16", "2 * 3 + rows[0].price");
   set(PIVOT, 1);
@@ -70,7 +70,7 @@ test("pivot이 가리키는 요소의 값이 바뀌면 그 leaf만 읽는다", (
   );
 });
 
-test("a가 바뀌면 입력 식은 다시 세지 않아 a, b만 읽는다", () => {
+test("a가 바뀌면 입력 식은 다시 평가하지 않아 a, b만 읽는다", () => {
   const { readsDuring, set } = render();
   assert.deepEqual(
     readsDuring(() => set(A, 4)),

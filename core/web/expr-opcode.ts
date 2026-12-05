@@ -5,7 +5,7 @@
 // (compiler/src/expr_type.rs) 여기서 타입을 안 본다.
 //
 // 스택에는 값이 오르는 것이 기본이고, ELEM_AT/FIELD_AT만 leafIndex를 올린다 - 요소 위치는
-// 인덱스를 세어 봐야 정해져 컴파일타임에 슬롯으로 접히지 않는다. READ_LEAF가 그 leafIndex를
+// 인덱스를 평가해 봐야 정해져 컴파일타임에 슬롯으로 접히지 않는다. READ_LEAF가 그 leafIndex를
 // 값으로 바꾸므로 연산자에는 늘 값만 닿는다.
 export const EXPR_LOAD_VAR = 0x00; // scope_index: u8, offset: u8
 export const EXPR_LOAD_CONST = 0x01; // const_index: u16

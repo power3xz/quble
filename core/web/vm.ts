@@ -602,7 +602,7 @@ export class VM {
       this.scopeParentPool,
     );
     this.graph = new RuntimeGraph(this.exprInstancePool);
-    this.store.setDeriveStage(this.recountChangedLeafReaders);
+    this.store.setDeriveStage(this.evaluateChangedLeafReaders);
     this.blockPool = new Pool();
     this.rootScope = rootScope;
     this.interpreter = interpreter;
@@ -1023,7 +1023,7 @@ export class VM {
     };
   };
 
-  // 발생 시점에 필드 하나의 값을 낸다. 식 필드는 여기서 식 인스턴스 없이 한 번 센다(evaluateOnce) - 결과가 원시면
+  // 발생 시점에 필드 하나의 값을 낸다. 식 필드는 여기서 식 인스턴스 없이 한 번 평가한다(evaluateOnce) - 결과가 원시면
   // 그 값, 객체/배열이면 그 시작 leafIndex부터 조립한다.
   assembledValue = (p: TAssembled): unknown => {
     const steps = compiledStepsOf(this.module, p.typeRef);
@@ -1192,7 +1192,7 @@ export class VM {
     }
     // 인덱스 접근 식(`${rows[cursor].title}`)은 배열 필드 leaf를 구독한다. 요소가 당겨져 같은 인덱스가 다른
     // 요소를 가리키게 됐지만, 그 leaf의 값(arrayInfoIndex)은 그대로라 set으로는 구독 함수가 호출되지 않는다.
-    // 호출되면 식이 다시 세어 ELEM_AT이 지금 목록에서 요소를 찾고, READ_LEAF 구독도 그 요소의 leaf에 다시 건다.
+    // 호출되면 식을 다시 평가해 ELEM_AT이 지금 목록에서 요소를 찾고, READ_LEAF 구독도 그 요소의 leaf에 다시 건다.
     this.store.notify(array[NODE_BASE]);
   };
 
@@ -1336,7 +1336,7 @@ export class VM {
     if (info.sizeLeafIndex !== null) {
       this.store.set(info.sizeLeafIndex, info.elemStartLeafIndices.length);
     }
-    // 줄었으면 꼬리 자리를 가리키던 인덱스 접근 식이 다시 세어 범위 밖 에러를 내게 한다. 겹치는 자리는
+    // 줄었으면 꼬리 자리를 가리키던 인덱스 접근 식을 다시 평가해 범위 밖 에러를 내게 한다. 겹치는 자리는
     // 값만 덮어써 가리키는 leaf가 그대로라, 같거나 늘면 호출하지 않는다.
     if (shrunk) {
       this.store.notify(arrayLeafIndex);
@@ -1497,13 +1497,13 @@ export class VM {
   };
 
   // 통지 전 단계(store.setDeriveStage로 등록한다). 바뀐 leaf마다 그 leaf를 읽는 노드를 표시하고(markLeafChanged), 표시를
-  // 모두 끝낸 뒤 센다(recountMarked). 다시 센 값이 바뀐 노드(changedNodes)는 그래프가 셀 때 결과 leaf에 기록했다. 그
-  // 결과 leaf를 돌려준다(없으면 null). 노드 평가가 throw하면 그래프가 나머지를 모두 센 뒤 첫 예외를 throw하고, 그 예외를
-  // onError로 넘긴 뒤 계속한다.
+  // 모두 끝낸 뒤 평가한다(evaluateMarked). 다시 평가한 값이 바뀐 노드(changedNodes)는 그래프가 평가할 때 결과 leaf에
+  // 기록했다. 그 결과 leaf를 돌려준다(없으면 null). 노드 평가가 throw하면 그래프가 나머지를 모두 평가한 뒤 첫 예외를
+  // throw하고, 그 예외를 onError로 넘긴 뒤 계속한다.
   //
-  // 기록한 결과 leaf도 표시해 다시 센다. 합성 인자로 넘긴 식의 결과를 자식 식이 읽으면 둘 사이에 값 입력 간선이 없어
+  // 기록한 결과 leaf도 표시해 다시 평가한다. 합성 인자로 넘긴 식의 결과를 자식 식이 읽으면 둘 사이에 값 입력 간선이 없어
   // 결과 leaf의 leaf 간선으로만 이어진다. 값이 바뀐 노드가 없으면 끝난다 - 식의 의존은 순환이 없다.
-  recountChangedLeafReaders = (changed: ReadonlySet<number>, onError: (error: unknown) => void): number[] | null => {
+  evaluateChangedLeafReaders = (changed: ReadonlySet<number>, onError: (error: unknown) => void): number[] | null => {
     const { graph, exprInstancePool } = this;
     const { changedNodes } = graph;
     for (const leafIndex of changed) {
@@ -1512,7 +1512,7 @@ export class VM {
     let resultLeaves: number[] | null = null;
     for (;;) {
       try {
-        graph.recountMarked();
+        graph.evaluateMarked();
       } catch (error) {
         onError(error);
       }
@@ -1531,8 +1531,8 @@ export class VM {
     }
   };
 
-  // 가지를 붙인 뒤 호출한다. 붙일 때 블록이 요청해 다시 센 노드 중 값이 바뀐 노드(changedNodes)의 결과 leaf를
-  // 통지한다. 결과 leaf에는 그래프가 셀 때 이미 기록했다. 가지는 대개 통지 단계에서 붙어, 이 결과 leaf를 돌려받을
+  // 가지를 붙인 뒤 호출한다. 붙일 때 블록이 요청해 다시 평가한 노드 중 값이 바뀐 노드(changedNodes)의 결과 leaf를
+  // 통지한다. 결과 leaf에는 그래프가 평가할 때 이미 기록했다. 가지는 대개 통지 단계에서 붙어, 이 결과 leaf를 돌려받을
   // 통지 전 단계는 이미 끝났다.
   //
   // 결과 leaf를 모아 changedNodes를 비운 뒤에 통지한다. 통지가 통지 전 단계를 다시 실행해 changedNodes를 채우고
@@ -1568,8 +1568,8 @@ export class VM {
     return resultLeafIndex;
   };
 
-  // bindVar의 식 버전 - 연산자가 붙은 값(TEXT_EXPR/ATTR_*_EXPR)을 세어 현재 값을 주고, 식이
-  // 읽는 칸이 바뀌면 다시 센 값을 update에 넘긴다.
+  // bindVar의 식 버전 - 연산자가 붙은 값(TEXT_EXPR/ATTR_*_EXPR)을 평가해 현재 값을 주고, 식이
+  // 읽는 칸이 바뀌면 다시 평가한 값을 update에 넘긴다.
   //
   // 식의 결과를 담을 leaf를 잡아 그 leaf를 통지 구독한다 - 식이 바뀌면 파생 구독이 그 leaf에 쓰고, 값이
   // 달라졌을 때만 통지 구독인 update가 DOM을 쓴다. 결과 leaf는 식 인스턴스를 든 가지가 없어질 때

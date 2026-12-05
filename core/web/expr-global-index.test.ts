@@ -84,7 +84,7 @@ const A = 0;
 const SHARED = 7;
 const Z = 8;
 
-test("두 컴포넌트가 각자 localExprIndex 0을 가져도 서로 다른 식으로 센다", () => {
+test("두 컴포넌트가 각자 localExprIndex 0을 가져도 서로 다른 식으로 평가한다", () => {
   const inst = compile(qubb)(0)(
     {
       a: 1,

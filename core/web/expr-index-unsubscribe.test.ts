@@ -79,7 +79,7 @@ test("가지가 꺼진 동안 인덱스가 바뀌면 구독을 옮기지 않고,
   const { subscribed, set, text } = instantiate();
   set(SHOW, false);
   set(CURSOR, 2);
-  assert.equal(subscribed(titleLeaf(0)), true, "식을 세지 않아 A의 title leaf 구독이 남는다");
+  assert.equal(subscribed(titleLeaf(0)), true, "식을 평가하지 않아 A의 title leaf 구독이 남는다");
   assert.equal(subscribed(titleLeaf(2)), false);
 
   set(SHOW, true);
