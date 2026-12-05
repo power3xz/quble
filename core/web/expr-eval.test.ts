@@ -4,7 +4,6 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { ExprEvaluator, SKIP_NOTHING } from "./expr-eval.ts";
 import { EXPR_ADD, EXPR_LOAD_INPUT, EXPR_LOAD_VAR, EXPR_MUL, EXPR_SUB } from "./expr-opcode.ts";
-import type { TExprSkipTable } from "./expr-skip-table.ts";
 import { createLeafStoreSubject } from "./leaf-store.ts";
 import { Pool } from "./pool-allocator.ts";
 import { STORE } from "./scope.ts";
@@ -34,9 +33,11 @@ test("LoadInput은 trigger지만 store 칸을 읽지 않아 그 자리의 leafIn
   // (a + b) * (c - #0). trigger는 a, b, c, #0 넷이다.
   const expr = new Uint8Array([...load(0), ...load(1), EXPR_ADD, ...load(2), ...loadInput(0), EXPR_SUB, EXPR_MUL]);
   const evaluator = evaluatorOf([expr]);
-  const table = evaluator.skipTable(0) as TExprSkipTable;
+  const table = evaluator.skipTable(0);
   const cache = new Array(table.opCount);
-  const { value, triggerNumberToLeafIndex } = evaluator.evalExpr(expr, pairs, table, cache, [5]);
+  // 호출하는 쪽이 trigger 수 길이로 잡아 -1로 채워 넘긴다(그래프의 evaluateCalc와 같다).
+  const triggerNumberToLeafIndex = new Array(table.triggerNumberToInstrPoses.length).fill(-1);
+  const value = evaluator.evalExpr(expr, pairs, table, cache, [5], triggerNumberToLeafIndex);
   assert.equal(value, 750); // (10 + 20) * (30 - 5)
   assert.deepEqual(triggerNumberToLeafIndex, [0, 1, 2, -1]); // a, b, c가 읽은 leafIndex와 #0
 });

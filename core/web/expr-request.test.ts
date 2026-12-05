@@ -1,17 +1,18 @@
-// flush의 pull이 들어오는 고르기 간선과 묶음 간선으로 식 인스턴스를 평가할지 정한다 - `[cond] --(then)--> [body]`면
+// 통지 전 단계가 들어오는 고르기 간선과 묶음 간선으로 식 인스턴스를 평가할지 정한다 - `[cond] --(then)--> [body]`면
 // cond의 값이 then과 맞을 때만 body를 평가한다. 간선은 테스트가 graph.addEdge로 직접 건다(가지에 연결하는 일은 vm이
 // 할 일이다).
 //
 // body가 평가되었는지는 body의 결과 leaf로 본다. body는 `value * 10`이라, 평가되지 않으면 value가 바뀌어도 결과 leaf가
 // 그대로다.
+//
+// 식 바이트와 스코프를 직접 지어 store, 풀, 그래프를 VM으로 엮어 검증한다(컴파일러 없이).
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { EXPR_LOAD_SMALL_INT, EXPR_LOAD_VAR, EXPR_MUL } from "./expr-opcode.ts";
-import { createLeafStoreSubject } from "./leaf-store.ts";
 import { EDGE_CHOOSE, EDGE_GROUP, LABEL_ELSE, LABEL_THEN } from "./runtime-graph.ts";
 import { STORE } from "./scope.ts";
-import { exprPoolOf } from "./test-helpers/expr-pool.ts";
+import { vmOf } from "./test-helpers/expr-vm.ts";
 
 const load = (slot: number) => [EXPR_LOAD_VAR, slot, 0];
 
@@ -22,29 +23,32 @@ const TIMES_TEN_EXPR = 1;
 const SCOPE_UID = 0;
 
 const setup = (leaves: unknown[]) => {
-  const store = createLeafStoreSubject(leaves);
   const exprBytes = [new Uint8Array(load(0)), new Uint8Array([...load(0), EXPR_LOAD_SMALL_INT, 10, EXPR_MUL])];
-  const exprs = exprPoolOf(store, exprBytes);
-  // 식 인스턴스를 만들어 가지 하나가 든 것처럼 observer를 더하고, 결과 leaf를 잡고 입력 leaf를 구독한다. 식 인스턴스
+  const vm = vmOf(leaves, exprBytes);
+  const { store, graph } = vm;
+  // 식 인스턴스를 만들어 가지 하나가 든 것처럼 observer를 더하고(처음 센다), 결과 leaf를 잡아 연결한다. 식 인스턴스
   // 번호와 결과 leaf를 돌려준다.
   const make = (globalExprIndex: number, inputLeaf: number) => {
-    const exprInstanceIndex = exprs.create(globalExprIndex, [STORE, inputLeaf], SCOPE_UID);
-    exprs.graph.addObserver(exprInstanceIndex);
-    const value = exprs.evaluateOrFree(exprInstanceIndex);
-    const resultLeaf = store.alloc([value]);
-    exprs.bindResultLeaf(exprInstanceIndex, resultLeaf);
+    const exprInstanceIndex = graph.createNode(globalExprIndex, [STORE, inputLeaf], SCOPE_UID);
+    const resultLeaf = store.alloc([graph.addObserver(exprInstanceIndex)]);
+    vm.exprInstancePool.bindResultLeaf(exprInstanceIndex, resultLeaf);
     return { exprInstanceIndex, resultLeaf };
   };
-  return { store, exprs, make };
+  // 가지가 다시 붙을 때와 같다. region이 식 인스턴스를 요청하고, VM이 값이 바뀐 결과 leaf를 통지한다.
+  const reattach = (exprInstanceIndex: number) => {
+    graph.request(exprInstanceIndex);
+    vm.notifyChangedNodes();
+  };
+  return { store, graph, make, reattach };
 };
 
 test("label then인 고르기 간선의 시작점이 false가 되면 끝점을 평가하지 않는다", () => {
   const COND_LEAF = 0;
   const VALUE_LEAF = 1;
-  const { store, exprs, make } = setup([true, 1]);
+  const { store, graph, make } = setup([true, 1]);
   const cond = make(COND_EXPR, COND_LEAF);
   const body = make(TIMES_TEN_EXPR, VALUE_LEAF);
-  exprs.graph.addEdge(cond.exprInstanceIndex, body.exprInstanceIndex, EDGE_CHOOSE, LABEL_THEN);
+  graph.addEdge(cond.exprInstanceIndex, body.exprInstanceIndex, EDGE_CHOOSE, LABEL_THEN);
 
   store.batch(() => {
     store.set(COND_LEAF, false);
@@ -58,10 +62,10 @@ test("label then인 고르기 간선의 시작점이 false가 되면 끝점을 �
 test("label then인 고르기 간선의 시작점이 true로 남으면 끝점을 평가한다", () => {
   const COND_LEAF = 0;
   const VALUE_LEAF = 1;
-  const { store, exprs, make } = setup([true, 1]);
+  const { store, graph, make } = setup([true, 1]);
   const cond = make(COND_EXPR, COND_LEAF);
   const body = make(TIMES_TEN_EXPR, VALUE_LEAF);
-  exprs.graph.addEdge(cond.exprInstanceIndex, body.exprInstanceIndex, EDGE_CHOOSE, LABEL_THEN);
+  graph.addEdge(cond.exprInstanceIndex, body.exprInstanceIndex, EDGE_CHOOSE, LABEL_THEN);
 
   store.set(VALUE_LEAF, 2);
 
@@ -71,10 +75,10 @@ test("label then인 고르기 간선의 시작점이 true로 남으면 끝점을
 test("label else인 고르기 간선의 시작점이 true가 되면 끝점을 평가하지 않는다", () => {
   const COND_LEAF = 0;
   const VALUE_LEAF = 1;
-  const { store, exprs, make } = setup([false, 1]);
+  const { store, graph, make } = setup([false, 1]);
   const cond = make(COND_EXPR, COND_LEAF);
   const body = make(TIMES_TEN_EXPR, VALUE_LEAF);
-  exprs.graph.addEdge(cond.exprInstanceIndex, body.exprInstanceIndex, EDGE_CHOOSE, LABEL_ELSE);
+  graph.addEdge(cond.exprInstanceIndex, body.exprInstanceIndex, EDGE_CHOOSE, LABEL_ELSE);
 
   store.batch(() => {
     store.set(COND_LEAF, true);
@@ -87,13 +91,13 @@ test("label else인 고르기 간선의 시작점이 true가 되면 끝점을 �
 test("label이 행 k인 묶음 간선은 k < 시작점의 값일 때만 끝점을 평가한다", () => {
   const ROW_COUNT_LEAF = 0;
   const VALUE_LEAF = 1;
-  const { store, exprs, make } = setup([3, 1]);
+  const { store, graph, make } = setup([3, 1]);
   const rowCount = make(COND_EXPR, ROW_COUNT_LEAF);
   const row1Body = make(TIMES_TEN_EXPR, VALUE_LEAF);
   const row2Body = make(TIMES_TEN_EXPR, VALUE_LEAF);
   // label 1과 2는 행 번호다. 행 k의 식 인스턴스는 k < rowCount일 때 평가한다.
-  exprs.graph.addEdge(rowCount.exprInstanceIndex, row1Body.exprInstanceIndex, EDGE_GROUP, 1);
-  exprs.graph.addEdge(rowCount.exprInstanceIndex, row2Body.exprInstanceIndex, EDGE_GROUP, 2);
+  graph.addEdge(rowCount.exprInstanceIndex, row1Body.exprInstanceIndex, EDGE_GROUP, 1);
+  graph.addEdge(rowCount.exprInstanceIndex, row2Body.exprInstanceIndex, EDGE_GROUP, 2);
 
   store.batch(() => {
     store.set(ROW_COUNT_LEAF, 2);
@@ -109,13 +113,13 @@ test("고르기 간선과 묶음 간선이 함께 들어오면 묶음 간선만 
   const COND_LEAF = 0;
   const ROW_COUNT_LEAF = 1;
   const VALUE_LEAF = 2;
-  const { store, exprs, make } = setup([true, 1, 1]);
+  const { store, graph, make } = setup([true, 1, 1]);
   const cond = make(COND_EXPR, COND_LEAF);
   const rowCount = make(COND_EXPR, ROW_COUNT_LEAF);
   const sharedBody = make(TIMES_TEN_EXPR, VALUE_LEAF);
-  exprs.graph.addObserver(sharedBody.exprInstanceIndex);
-  exprs.graph.addEdge(cond.exprInstanceIndex, sharedBody.exprInstanceIndex, EDGE_CHOOSE, LABEL_THEN);
-  exprs.graph.addEdge(rowCount.exprInstanceIndex, sharedBody.exprInstanceIndex, EDGE_GROUP, 0);
+  graph.addObserver(sharedBody.exprInstanceIndex);
+  graph.addEdge(cond.exprInstanceIndex, sharedBody.exprInstanceIndex, EDGE_CHOOSE, LABEL_THEN);
+  graph.addEdge(rowCount.exprInstanceIndex, sharedBody.exprInstanceIndex, EDGE_GROUP, 0);
 
   store.batch(() => {
     store.set(COND_LEAF, false);
@@ -136,12 +140,12 @@ test("바깥 조건이 false면 안쪽 조건이 true로 남아 있어도 안쪽
   const OUTER_COND_LEAF = 0;
   const INNER_COND_LEAF = 1;
   const VALUE_LEAF = 2;
-  const { store, exprs, make } = setup([true, true, 1]);
+  const { store, graph, make } = setup([true, true, 1]);
   const outerCond = make(COND_EXPR, OUTER_COND_LEAF);
   const innerCond = make(COND_EXPR, INNER_COND_LEAF);
   const body = make(TIMES_TEN_EXPR, VALUE_LEAF);
-  exprs.graph.addEdge(outerCond.exprInstanceIndex, innerCond.exprInstanceIndex, EDGE_CHOOSE, LABEL_THEN);
-  exprs.graph.addEdge(innerCond.exprInstanceIndex, body.exprInstanceIndex, EDGE_CHOOSE, LABEL_THEN);
+  graph.addEdge(outerCond.exprInstanceIndex, innerCond.exprInstanceIndex, EDGE_CHOOSE, LABEL_THEN);
+  graph.addEdge(innerCond.exprInstanceIndex, body.exprInstanceIndex, EDGE_CHOOSE, LABEL_THEN);
 
   store.batch(() => {
     store.set(OUTER_COND_LEAF, false);
@@ -151,21 +155,21 @@ test("바깥 조건이 false면 안쪽 조건이 true로 남아 있어도 안쪽
   assert.equal(store.get(body.resultLeaf), 10);
 });
 
-test("평가하지 않은 식 인스턴스는 바뀐 leaf 자리 비트를 남기고, 조건이 다시 맞은 뒤 recountPending이 평가한다", () => {
-  // 조건이 다시 맞으면 본문이 다시 붙고 region이 recountPending을 호출한다. 이 테스트는 그 호출을 직접 한다.
+test("평가하지 않은 식 인스턴스는 바뀐 leaf 자리 비트를 남기고, 조건이 다시 맞아 다시 붙으면 평가한다", () => {
+  // 조건이 다시 맞으면 본문이 다시 붙는다. 이 테스트는 붙을 때의 요청과 통지를 직접 한다(reattach).
   const COND_LEAF = 0;
   const VALUE_LEAF = 1;
-  const { store, exprs, make } = setup([true, 1]);
+  const { store, graph, make, reattach } = setup([true, 1]);
   const cond = make(COND_EXPR, COND_LEAF);
   const body = make(TIMES_TEN_EXPR, VALUE_LEAF);
-  exprs.graph.addEdge(cond.exprInstanceIndex, body.exprInstanceIndex, EDGE_CHOOSE, LABEL_THEN);
-  assert.equal(exprs.graph.changedLeafPositionsOf(body.exprInstanceIndex), 0);
+  graph.addEdge(cond.exprInstanceIndex, body.exprInstanceIndex, EDGE_CHOOSE, LABEL_THEN);
+  assert.equal(graph.changedLeafPositionsOf(body.exprInstanceIndex), 0);
 
   store.batch(() => {
     store.set(COND_LEAF, false);
     store.set(VALUE_LEAF, 2);
   });
-  assert.notEqual(exprs.graph.changedLeafPositionsOf(body.exprInstanceIndex), 0, "평가하지 않아 비트가 남는다");
+  assert.notEqual(graph.changedLeafPositionsOf(body.exprInstanceIndex), 0, "평가하지 않아 비트가 남는다");
 
   store.batch(() => {
     store.set(COND_LEAF, true);
@@ -173,26 +177,26 @@ test("평가하지 않은 식 인스턴스는 바뀐 leaf 자리 비트를 남�
   });
   assert.equal(store.get(body.resultLeaf), 10, "비트가 남은 body는 다시 셀 목록에 넣지 않는다");
 
-  exprs.recountPending(body.exprInstanceIndex);
+  reattach(body.exprInstanceIndex);
 
   assert.equal(store.get(body.resultLeaf), 30);
-  assert.equal(exprs.graph.changedLeafPositionsOf(body.exprInstanceIndex), 0, "평가하고 비트를 지운다");
+  assert.equal(graph.changedLeafPositionsOf(body.exprInstanceIndex), 0, "평가하고 비트를 지운다");
 });
 
-test("recountPending은 고르기 간선의 시작점을 먼저 평가하고 그 값으로 평가 여부를 정한다", () => {
+test("다시 붙는 식 인스턴스는 고르기 간선의 시작점을 먼저 평가하고 그 값으로 평가 여부를 정한다", () => {
   // `[outerCond] --(then)--> [innerCond] --(then)--> [body]`에서 outerCond가 false인 동안 innerCond의 입력이 false로,
   // body의 입력이 2로 바뀐다. innerCond와 body는 평가되지 않아 마스크가 남고, innerCond의 노드 값은 true인 채다.
-  // outerCond가 true가 된 뒤 body를 recountPending하면 innerCond를 먼저 평가해 false를 얻으므로 body를 평가하지
-  // 않는다. innerCond를 먼저 평가하지 않으면 낡은 true로 body를 평가한다.
+  // outerCond가 true가 된 뒤 body가 다시 붙으면 innerCond를 먼저 평가해 false를 얻으므로 body를 평가하지 않는다.
+  // innerCond를 먼저 평가하지 않으면 낡은 true로 body를 평가한다.
   const OUTER_COND_LEAF = 0;
   const INNER_COND_LEAF = 1;
   const VALUE_LEAF = 2;
-  const { store, exprs, make } = setup([true, true, 1]);
+  const { store, graph, make, reattach } = setup([true, true, 1]);
   const outerCond = make(COND_EXPR, OUTER_COND_LEAF);
   const innerCond = make(COND_EXPR, INNER_COND_LEAF);
   const body = make(TIMES_TEN_EXPR, VALUE_LEAF);
-  exprs.graph.addEdge(outerCond.exprInstanceIndex, innerCond.exprInstanceIndex, EDGE_CHOOSE, LABEL_THEN);
-  exprs.graph.addEdge(innerCond.exprInstanceIndex, body.exprInstanceIndex, EDGE_CHOOSE, LABEL_THEN);
+  graph.addEdge(outerCond.exprInstanceIndex, innerCond.exprInstanceIndex, EDGE_CHOOSE, LABEL_THEN);
+  graph.addEdge(innerCond.exprInstanceIndex, body.exprInstanceIndex, EDGE_CHOOSE, LABEL_THEN);
   store.batch(() => {
     store.set(OUTER_COND_LEAF, false);
     store.set(INNER_COND_LEAF, false);
@@ -201,7 +205,7 @@ test("recountPending은 고르기 간선의 시작점을 먼저 평가하고 그
   store.set(OUTER_COND_LEAF, true);
   assert.equal(store.get(innerCond.resultLeaf), true, "innerCond는 아직 평가되지 않았다");
 
-  exprs.recountPending(body.exprInstanceIndex);
+  reattach(body.exprInstanceIndex);
 
   assert.equal(store.get(innerCond.resultLeaf), false, "innerCond를 먼저 평가한다");
   assert.equal(store.get(body.resultLeaf), 10, "innerCond가 false라 body를 평가하지 않는다");
@@ -211,15 +215,15 @@ test("고르기 간선이 둘이면 그중 하나만 맞아도 끝점을 평가�
   const FIRST_COND_LEAF = 0;
   const SECOND_COND_LEAF = 1;
   const VALUE_LEAF = 2;
-  const { store, exprs, make } = setup([true, true, 1]);
+  const { store, graph, make } = setup([true, true, 1]);
   const firstCond = make(COND_EXPR, FIRST_COND_LEAF);
   const secondCond = make(COND_EXPR, SECOND_COND_LEAF);
   const sharedBody = make(TIMES_TEN_EXPR, VALUE_LEAF);
   // firstCond 아래 가지와 secondCond 아래 가지가 sharedBody를 함께 가진다. 가지마다 observer 하나와 간선
   // 하나다.
-  exprs.graph.addObserver(sharedBody.exprInstanceIndex);
-  exprs.graph.addEdge(firstCond.exprInstanceIndex, sharedBody.exprInstanceIndex, EDGE_CHOOSE, LABEL_THEN);
-  exprs.graph.addEdge(secondCond.exprInstanceIndex, sharedBody.exprInstanceIndex, EDGE_CHOOSE, LABEL_THEN);
+  graph.addObserver(sharedBody.exprInstanceIndex);
+  graph.addEdge(firstCond.exprInstanceIndex, sharedBody.exprInstanceIndex, EDGE_CHOOSE, LABEL_THEN);
+  graph.addEdge(secondCond.exprInstanceIndex, sharedBody.exprInstanceIndex, EDGE_CHOOSE, LABEL_THEN);
 
   store.batch(() => {
     store.set(FIRST_COND_LEAF, false);
@@ -233,11 +237,11 @@ test("조건 없는 가지가 함께 가진 식 인스턴스는 고르기 간선
   // `${body}`가 root와 `@if (cond) { ${body} }`에 함께 있는 경우다. observer 수는 2, 간선은 @if 가지의 하나다.
   const COND_LEAF = 0;
   const VALUE_LEAF = 1;
-  const { store, exprs, make } = setup([true, 1]);
+  const { store, graph, make } = setup([true, 1]);
   const cond = make(COND_EXPR, COND_LEAF);
   const sharedBody = make(TIMES_TEN_EXPR, VALUE_LEAF);
-  exprs.graph.addObserver(sharedBody.exprInstanceIndex);
-  exprs.graph.addEdge(cond.exprInstanceIndex, sharedBody.exprInstanceIndex, EDGE_CHOOSE, LABEL_THEN);
+  graph.addObserver(sharedBody.exprInstanceIndex);
+  graph.addEdge(cond.exprInstanceIndex, sharedBody.exprInstanceIndex, EDGE_CHOOSE, LABEL_THEN);
 
   store.batch(() => {
     store.set(COND_LEAF, false);
@@ -250,18 +254,18 @@ test("조건 없는 가지가 함께 가진 식 인스턴스는 고르기 간선
 test("조건 없는 가지가 식 인스턴스를 놓으면 그다음부터는 고르기 간선으로 평가 여부를 정한다", () => {
   const COND_LEAF = 0;
   const VALUE_LEAF = 1;
-  const { store, exprs, make } = setup([true, 1]);
+  const { store, graph, make } = setup([true, 1]);
   const cond = make(COND_EXPR, COND_LEAF);
   const sharedBody = make(TIMES_TEN_EXPR, VALUE_LEAF);
-  exprs.graph.addObserver(sharedBody.exprInstanceIndex);
-  exprs.graph.addEdge(cond.exprInstanceIndex, sharedBody.exprInstanceIndex, EDGE_CHOOSE, LABEL_THEN);
+  graph.addObserver(sharedBody.exprInstanceIndex);
+  graph.addEdge(cond.exprInstanceIndex, sharedBody.exprInstanceIndex, EDGE_CHOOSE, LABEL_THEN);
   store.batch(() => {
     store.set(COND_LEAF, false);
     store.set(VALUE_LEAF, 2);
   });
   assert.equal(store.get(sharedBody.resultLeaf), 20, "조건 없는 가지가 있어 평가한다");
 
-  exprs.graph.removeObserver(sharedBody.exprInstanceIndex);
+  graph.removeObserver(sharedBody.exprInstanceIndex);
   store.set(VALUE_LEAF, 3);
 
   assert.equal(store.get(sharedBody.resultLeaf), 20, "남은 가지는 @if 가지뿐이고 cond가 false라 평가하지 않는다");

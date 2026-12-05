@@ -109,10 +109,11 @@ export class ExprEvaluator {
     return table;
   };
 
-  // 식을 처음부터 센다. 값과 함께, trigger(expr-skip-table.ts)마다 읽은 leafIndex(triggerNumberToLeafIndex)를 낸다.
-  // cache가 있으면 연산 결과를 cache에 써 둔다.
+  // 식을 처음부터 세어 값을 돌려준다. trigger(expr-skip-table.ts)마다 읽은 leafIndex를 triggerNumberToLeafIndex의
+  // trigger 번호 자리에 넣는다. 호출하는 쪽이 trigger 수만큼의 길이로 -1을 채워 넘긴다. cache가 있으면 연산 결과를
+  // cache에 써 둔다.
   //
-  // 읽은 leafIndex는 구독할 칸이다. 세어 보지 않고는 알 수 없어 값과 함께 나온다 - 인덱스 접근은
+  // 읽은 leafIndex는 구독할 칸이다. 세어 보지 않고는 알 수 없어 세면서 나온다 - 인덱스 접근은
   // 어느 요소를 읽는지가 인덱스를 세어 봐야 정해진다. 범위 밖 에러로 식이 중간에 멈추면 못 읽은
   // trigger는 -1이다.
   //
@@ -129,14 +130,14 @@ export class ExprEvaluator {
     table: TExprSkipTable,
     cache: unknown[] | null,
     inputValues: readonly unknown[],
-  ): { value: unknown; triggerNumberToLeafIndex: number[] } => {
+    triggerNumberToLeafIndex: number[],
+  ): unknown => {
     const reads: number[] = [];
     const value = this.runExpr(expr, pairs, table, cache, SKIP_NOTHING, reads, inputValues);
-    const triggerNumberToLeafIndex: number[] = new Array(table.triggerNumberToInstrPoses.length).fill(-1);
     for (let i = 0; i < reads.length; i += 2) {
       triggerNumberToLeafIndex[table.instrPosToTriggerNumber[reads[i + 1]]] = reads[i];
     }
-    return { value, triggerNumberToLeafIndex };
+    return value;
   };
 
   // 식을 다시 센다. skipPastOps에 적힌 부분식은 계산하지 않고 cache의 지난번 값을 쓴다. reads가 있으면 실제로

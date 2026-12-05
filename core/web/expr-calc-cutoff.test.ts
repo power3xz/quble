@@ -1,16 +1,13 @@
 // 입력 식의 값이 그대로면 그 값을 받는 계산 식을 다시 세지 않는다. 입력 식을 다시 센 뒤 값을 지난번 값과 비교해,
 // 바뀐 입력도 바뀐 leaf도 없으면 계산 식은 지난 값을 그대로 둔다.
 //
-// 식 바이트와 정적 그래프(입력)를 직접 지어 풀만 검증한다(컴파일러 없이).
+// 식 바이트와 정적 그래프(입력)를 직접 지어 store, 풀, 그래프를 VM으로 엮어 검증한다(컴파일러 없이).
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ExprEvaluator } from "./expr-eval.ts";
-import { ExprInstancePool } from "./expr-layer.ts";
 import { EXPR_ADD, EXPR_GT, EXPR_LOAD_INPUT, EXPR_LOAD_SMALL_INT, EXPR_LOAD_VAR, EXPR_MUL } from "./expr-opcode.ts";
-import { createLeafStoreSubject } from "./leaf-store.ts";
-import { Pool } from "./pool-allocator.ts";
 import { STORE } from "./scope.ts";
+import { vmOf } from "./test-helpers/expr-vm.ts";
 
 // LOAD_VAR는 opcode, scope_index, offset이다. 이 파일은 scope 하나에 leaf 하나씩 두어 scope_index로 leaf를 고른다.
 const load = (scopeIndex: number) => [EXPR_LOAD_VAR, scopeIndex, 0];
@@ -29,30 +26,26 @@ const PLUS_B = new Uint8Array([EXPR_LOAD_INPUT, 0, ...load(1), EXPR_ADD]);
 // 계산 식 #1 = b * 2 + #0. #0만 바뀌면 b * 2를 건너뛸 수 있어 cache를 둔다(runPartial이 센다).
 const DOUBLE_B_PLUS = new Uint8Array([...load(1), EXPR_LOAD_SMALL_INT, 2, EXPR_MUL, EXPR_LOAD_INPUT, 0, EXPR_ADD]);
 
-// 입력 식 #0과 그 값을 받는 계산 식 #1의 풀을 만들고, #1을 가지 하나가 든 것처럼 세어 결과 leaf에 연결하고 구독을 건다.
-// #1을 셀 때 #0의 인스턴스가 연결되고 구독이 걸린다. runs(bytes)는 그 식 바이트를 센 횟수를 돌려준다.
+// 입력 식 #0과 그 값을 받는 계산 식 #1의 VM을 만들고, #1을 가지 하나가 든 것처럼 세어 결과 leaf에 연결한다. #1의 노드를
+// 만들 때 #0의 노드가 연결되고, #1을 처음 셀 때 #0을 먼저 센다. runs(bytes)는 그 식 바이트를 센 횟수를 돌려준다.
 const build = (calc: Uint8Array) => {
-  const store = createLeafStoreSubject([120, 1, 0]);
-  const exprBytes = [OVER_LIMIT, calc];
-  const pool = new ExprInstancePool(
-    new ExprEvaluator([], exprBytes, store, new Pool()),
-    store,
+  const vm = vmOf(
+    [120, 1, 0],
+    [OVER_LIMIT, calc],
     [
       { kind: "calc", inputs: [] },
       { kind: "calc", inputs: [0] },
     ],
-    [0, 0],
-    new Pool<number>(),
   );
-  const calcInstance = pool.create(1, PAIRS, SCOPE_UID);
-  pool.graph.addObserver(calcInstance);
-  store.write(RESULT, pool.evaluateOrFree(calcInstance));
-  pool.bindResultLeaf(calcInstance, RESULT);
+  const { store, graph } = vm;
+  const calcInstance = graph.createNode(1, PAIRS, SCOPE_UID);
+  store.write(RESULT, graph.addObserver(calcInstance));
+  vm.exprInstancePool.bindResultLeaf(calcInstance, RESULT);
 
   // 처음부터 세기(runFromScratch)와 부분 재평가(runPartial의 reevalExpr)가 모두 runExpr를 거친다.
   const counts = new Map<Uint8Array, number>();
-  const { runExpr } = pool.evaluator;
-  pool.evaluator.runExpr = (...args) => {
+  const { runExpr } = vm.evaluator;
+  vm.evaluator.runExpr = (...args) => {
     counts.set(args[0], (counts.get(args[0]) ?? 0) + 1);
     return runExpr(...args);
   };

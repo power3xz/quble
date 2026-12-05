@@ -37,7 +37,7 @@ import {
 } from "./decode.ts";
 import { ATTRS, DOM_EVENTS, setAttributeSafely } from "./dom-tables.ts";
 import { ExprEvaluator } from "./expr-eval.ts";
-import { ExprInstancePool, NOT_SHARED } from "./expr-layer.ts";
+import { ExprInstancePool } from "./expr-layer.ts";
 import { exprLevelsOf } from "./expr-level.ts";
 import { createLeafStoreSubject, type LeafStoreSubject as TLeafStoreSubject } from "./leaf-store.ts";
 import {
@@ -67,7 +67,7 @@ import {
   type TRegion,
   truncateFor,
 } from "./region.ts";
-import { EDGE_CHOOSE, LABEL_ELSE, LABEL_THEN, type TEdgeKind } from "./runtime-graph.ts";
+import { EDGE_CHOOSE, LABEL_ELSE, LABEL_THEN, RuntimeGraph, type TEdgeKind } from "./runtime-graph.ts";
 import { CONST, RAW, STORE, slotKind, slotRef, type TScope } from "./scope.ts";
 import { NO_PARENT_SCOPE_UID, type TScopeParentPool } from "./scope-uid.ts";
 import { type TUpdateMode, updateRoot } from "./update.ts";
@@ -540,6 +540,8 @@ export class VM {
   arrayPool: Pool<TArrayInfo>;
   evaluator: ExprEvaluator;
   exprInstancePool: ExprInstancePool;
+  // 식 인스턴스 의존 그래프. 노드가 exprInstancePool의 식 인스턴스다.
+  graph: RuntimeGraph;
   regionPool: Pool<TRegion>;
   branchPool: Pool<TBranch>;
   // 진입점 argumentSourcePairs(plantRoot의 rootFlat). store(루트부터의 절대 경로) 접근에 쓴다 -
@@ -598,6 +600,8 @@ export class VM {
       this.exprLevels,
       this.scopeParentPool,
     );
+    this.graph = new RuntimeGraph(this.exprInstancePool);
+    this.store.setDeriveStage(this.recountChangedLeafReaders);
     this.regionPool = new Pool();
     this.branchPool = new Pool();
     this.rootScope = rootScope;
@@ -669,7 +673,7 @@ export class VM {
   //
   // update는 루트 props를 이름으로 갱신한다(updateRoot). destroy가 이 클로저도 놓는다 - VM을 잡고 있다.
   instanceOf = (rootRegion: TRegion, nodes: ChildNode[]) => {
-    const { module, store, exprInstancePool, scopeParentPool, regionPool, branchPool, arrayPool } = this;
+    const { module, store, exprInstancePool, graph, scopeParentPool, regionPool, branchPool, arrayPool } = this;
     // 해체한 뒤에는 루트 region을 놓는다 - destroy 클로저가 붙들고 있으면 루트 anchor가 남는다. 이미 해체했으면
     // 풀이 비어 있어 detach가 예외를 throw하므로 두 번째 호출은 건너뛴다.
     let root: TRegion | null = rootRegion;
@@ -684,6 +688,7 @@ export class VM {
       // 떼어진 노드, region/branch/배열 정보, store의 값, VM의 캐시를 인스턴스가 붙들지 않게 한다.
       nodes.length = 0;
       store.clear();
+      graph.clear();
       exprInstancePool.clear();
       scopeParentPool.clear();
       regionPool.clear();
@@ -705,7 +710,7 @@ export class VM {
       scopeParentPool,
       arrayPool,
       exprInstances: exprInstancePool.pool,
-      runtimeGraph: exprInstancePool.graph,
+      runtimeGraph: graph,
       store,
       destroy,
       snapshot: snapshotOf(module, store, arrayPool),
@@ -892,18 +897,11 @@ export class VM {
       buildIteration(i);
     }
     if (next > cur) {
-      attachGrownIterations(this.store, this.exprInstancePool, this.regionPool, this.branchPool, forRegionIndex, cur);
+      attachGrownIterations(this.store, this.graph, this.regionPool, this.branchPool, forRegionIndex, cur);
+      this.notifyChangedNodes();
     }
     if (next < cur) {
-      truncateFor(
-        this.store,
-        this.exprInstancePool,
-        this.scopeParentPool,
-        this.regionPool,
-        this.branchPool,
-        forRegionIndex,
-        next,
-      );
+      truncateFor(this.store, this.graph, this.scopeParentPool, this.regionPool, this.branchPool, forRegionIndex, next);
     }
   };
 
@@ -1024,12 +1022,13 @@ export class VM {
     this.subscribeOnBranch(branchIndex, condLeafIndex, (condValue) => {
       activateIf(
         this.store,
-        this.exprInstancePool,
+        this.graph,
         this.regionPool,
         this.branchPool,
         regionIndex,
         condValue ? THEN_INDEX : ELSE_INDEX,
       );
+      this.notifyChangedNodes();
     });
   };
 
@@ -1205,15 +1204,7 @@ export class VM {
   removeArrayElementAt = (array: TLeafObject, i: number): void => {
     const info = this.arrayInfoOf(array[NODE_BASE]);
     for (const forRegionIndex of info.forRegionIndices) {
-      removeBranchAt(
-        this.store,
-        this.exprInstancePool,
-        this.scopeParentPool,
-        this.regionPool,
-        this.branchPool,
-        forRegionIndex,
-        i,
-      );
+      removeBranchAt(this.store, this.graph, this.scopeParentPool, this.regionPool, this.branchPool, forRegionIndex, i);
     }
     this.freeArrayElement(info.elemStartLeafIndices[i], info.elemTypeRef);
     info.elemStartLeafIndices.splice(i, 1);
@@ -1354,7 +1345,7 @@ export class VM {
         for (const forRegionIndex of info.forRegionIndices) {
           truncateFor(
             this.store,
-            this.exprInstancePool,
+            this.graph,
             this.scopeParentPool,
             this.regionPool,
             this.branchPool,
@@ -1512,12 +1503,11 @@ export class VM {
     this.module.globalExprBase[compId] + localExprIndex;
 
   // 식 인스턴스를 가지에 싣고 그 값과 인스턴스 번호를 돌려준다. 인스턴스는 식의 level 깊이에 있는 scope에 둔다. level이
-  // 이 자리를 컴포넌트 안에서 감싼 @for 깊이보다 낮으면 같은 (globalExprIndex, scopeUid)로 공유 중인 인스턴스를
-  // 재사용하고, 없으면 새로 만들어 센다(처음 셀 때 입력 leaf에 파생 구독이 걸린다). 같은 깊이면 행마다 값이 달라 공유할 것이 없어 늘
-  // 새로 만든다. 구독은 인스턴스를 반납할 때까지 둔다.
+  // 이 자리를 컴포넌트 안에서 감싼 @for 깊이보다 낮으면 같은 (globalExprIndex, scopeUid)로 공유 중인 노드를 찾고
+  // 없으면 만든다(graph.nodeOf). 같은 깊이면 행마다 값이 달라 공유할 것이 없어 늘 새로 만든다(graph.createNode).
   //
-  // 재사용하면 식을 세지 않고 결과 leaf를 읽는다. 인스턴스가 쉬는 동안 입력이 바뀌어 낡았으면 이 가지가 붙을 때
-  // recountPending이 센다.
+  // observer를 더하며 노드를 요청해 값을 받는다(graph.addObserver). 낡았으면 이때 센다. 공유 중인 노드를 다시 세어
+  // 값이 바뀌었으면 그래프가 결과 leaf에 기록하고, 가지를 붙인 뒤 notifyChangedNodes가 통지한다.
   addExprInstance = (
     globalExprIndex: number,
     pairs: TScope,
@@ -1525,30 +1515,82 @@ export class VM {
     walkStacks: TWalkStacks,
     loopIndexBase: number,
   ): { exprInstanceIndex: number; value: unknown } => {
-    const { exprInstancePool } = this;
+    const { graph } = this;
     const level = this.exprLevels[globalExprIndex];
     const forDepth = forDepthOf(walkStacks, loopIndexBase);
     const scopeUid = scopeUidAtLevel(walkStacks, forDepth, level);
-    const shared = level < forDepth;
-    let exprInstanceIndex = shared ? exprInstancePool.findShared(globalExprIndex, scopeUid) : NOT_SHARED;
-    let value: unknown;
-    if (exprInstanceIndex === NOT_SHARED) {
-      exprInstanceIndex = exprInstancePool.create(globalExprIndex, pairs, scopeUid);
-      value = exprInstancePool.evaluateOrFree(exprInstanceIndex);
-      if (shared) {
-        exprInstancePool.markShared(exprInstanceIndex);
-      }
-    } else {
-      value = exprInstancePool.valueOf(exprInstanceIndex);
-    }
-    exprInstancePool.graph.addObserver(exprInstanceIndex);
+    const exprInstanceIndex =
+      level < forDepth
+        ? graph.nodeOf(globalExprIndex, pairs, scopeUid)
+        : graph.createNode(globalExprIndex, pairs, scopeUid);
+    const value = graph.addObserver(exprInstanceIndex);
     const branch = this.branchAt(branchIndex);
     addExprInstanceToBranch(branch, exprInstanceIndex);
     // 가지에 간선의 시작점이 있으면 그 시작점에서 이 식 인스턴스로 간선을 건다. 가지가 없어질 때 freeBranchTree가 지운다.
     if (branch.edgeStartNode !== NO_EDGE_START) {
-      exprInstancePool.graph.addEdge(branch.edgeStartNode, exprInstanceIndex, branch.edgeKind, branch.edgeLabel);
+      graph.addEdge(branch.edgeStartNode, exprInstanceIndex, branch.edgeKind, branch.edgeLabel);
     }
     return { exprInstanceIndex, value };
+  };
+
+  // 통지 전 단계(store.setDeriveStage로 등록한다). 바뀐 leaf마다 그 leaf를 읽는 노드를 표시하고(markLeafChanged), 표시를
+  // 모두 끝낸 뒤 센다(recountMarked). 다시 센 값이 바뀐 노드(changedNodes)는 그래프가 셀 때 결과 leaf에 기록했다. 그
+  // 결과 leaf를 돌려준다(없으면 null). 노드 평가가 throw하면 그래프가 나머지를 모두 센 뒤 첫 예외를 throw하고, 그 예외를
+  // onError로 넘긴 뒤 계속한다.
+  //
+  // 기록한 결과 leaf도 표시해 다시 센다. 합성 인자로 넘긴 식의 결과를 자식 식이 읽으면 둘 사이에 값 입력 간선이 없어
+  // 결과 leaf의 leaf 간선으로만 이어진다. 값이 바뀐 노드가 없으면 끝난다 - 식의 의존은 순환이 없다.
+  recountChangedLeafReaders = (changed: ReadonlySet<number>, onError: (error: unknown) => void): number[] | null => {
+    const { graph, exprInstancePool } = this;
+    const { changedNodes } = graph;
+    for (const leafIndex of changed) {
+      graph.markLeafChanged(leafIndex);
+    }
+    let resultLeaves: number[] | null = null;
+    for (;;) {
+      try {
+        graph.recountMarked();
+      } catch (error) {
+        onError(error);
+      }
+      if (changedNodes.length === 0) {
+        return resultLeaves;
+      }
+      for (const node of changedNodes) {
+        const resultLeaf = exprInstancePool.resultLeafOf(node);
+        if (resultLeaf !== undefined) {
+          resultLeaves ??= [];
+          resultLeaves.push(resultLeaf);
+          graph.markLeafChanged(resultLeaf);
+        }
+      }
+      changedNodes.length = 0;
+    }
+  };
+
+  // 가지를 붙인 뒤 호출한다. 붙일 때 region이 요청해 다시 센 노드 중 값이 바뀐 노드(changedNodes)의 결과 leaf를
+  // 통지한다. 결과 leaf에는 그래프가 셀 때 이미 기록했다. 가지는 대개 통지 단계에서 붙어, 이 결과 leaf를 돌려받을
+  // 통지 전 단계는 이미 끝났다.
+  //
+  // 결과 leaf를 모아 changedNodes를 비운 뒤에 통지한다. 통지가 통지 전 단계를 다시 실행해 changedNodes를 채우고
+  // 비우기 때문이다.
+  notifyChangedNodes = (): void => {
+    const { graph, exprInstancePool } = this;
+    const { changedNodes } = graph;
+    if (changedNodes.length === 0) {
+      return;
+    }
+    const resultLeaves: number[] = [];
+    for (const node of changedNodes) {
+      const resultLeaf = exprInstancePool.resultLeafOf(node);
+      if (resultLeaf !== undefined) {
+        resultLeaves.push(resultLeaf);
+      }
+    }
+    changedNodes.length = 0;
+    for (const resultLeaf of resultLeaves) {
+      this.store.notify(resultLeaf);
+    }
   };
 
   // 식 인스턴스의 결과를 담을 leaf를 돌려준다. 처음이면 잡아 첫 값을 넣고, 인스턴스가 돌려준 값이 그 leaf에 쓰이도록

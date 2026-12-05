@@ -1,5 +1,5 @@
 import type { Pool } from "./pool-allocator.ts";
-import { EDGE_CHOOSE, type TEdgeKind } from "./runtime-graph.ts";
+import { EDGE_CHOOSE, type RuntimeGraph, type TEdgeKind } from "./runtime-graph.ts";
 import type { TScopeParentPool } from "./scope-uid.ts";
 
 // Region - 노드가 붙었다/떼였다 하는 경계. @if(then/else 중 하나만 보임)와 @for(회차 전부 보임)
@@ -32,14 +32,8 @@ export type Store = {
   unsubscribe: (leafIndex: number, fn: (v: unknown, leafIndex: number) => void) => void;
 };
 
-// expr-layer.ts의 ExprInstancePool 중 가지가 부르는 부분(Store 타입과 같은 이유로 다시 정의한다).
-export type TExprInstanceLayer = {
-  recountPending: (exprInstanceIndex: number) => void;
-  graph: {
-    removeEdge: (startNode: number, endNode: number, kind: TEdgeKind, value: number) => void;
-    removeObserver: (node: number) => void;
-  };
-};
+// 런타임 그래프 중 가지가 부르는 부분. 가지가 붙을 때 식 인스턴스를 요청하고, 가지가 없어질 때 간선과 observer를 놓는다.
+export type TRegionGraph = Pick<RuntimeGraph, "request" | "removeEdge" | "removeObserver">;
 
 export type TBranch = {
   nodes: ChildNode[];
@@ -77,7 +71,7 @@ export type TRegion = {
   // 실제로 삽입한 마지막 DOM 노드를 돌려준다 - @for가 다음 회차를 이 노드 뒤에 이어 붙일 때 쓴다.
   attach: (
     store: Store,
-    exprs: TExprInstanceLayer,
+    graph: TRegionGraph,
     regionPool: Pool<TRegion>,
     branchPool: Pool<TBranch>,
     region: TRegion,
@@ -136,11 +130,12 @@ const teardownBranchSubs = (store: Store, branch: TBranch): void => {
 // 1 -> 5로 바뀌면 떼어 둔 <p>에는 1이 남아 있어, 다시 붙일 때 구독 함수를 5로 불러 고친다. 처음
 // 붙을 때는 build가 방금 현재 값으로 채웠으니 부르지 않는다 - 부르면 같은 값을 두 번 쓴다.
 //
-// 통지 구독을 걸고 놓친 값을 따라잡은 뒤에 식 인스턴스를 센다(exprs.recountPending). 쉬는 동안 입력이 바뀐 식
-// 인스턴스만 세어 결과 leaf를 맞추고 통지한다. 셀지는 가지가 아니라 식 인스턴스의 낡음 표시가 정한다 - 공유한
-// 인스턴스는 처음 붙는 가지에도 낡은 결과 leaf를 줄 수 있다. `${rows[cursor].title}`에서 꺼진 동안 cursor가
-// 바뀌었으면 세는 동안 READ_LEAF가 읽는 leafIndex가 바뀐 것을 보고 구독을 풀고 다시 건다.
-const restoreBranchSubs = (store: Store, exprs: TExprInstanceLayer, branch: TBranch): void => {
+// 통지 구독을 걸고 놓친 값을 따라잡은 뒤에 식 인스턴스를 요청한다(graph.request). 쉬는 동안 입력이 바뀌어 낡은 식
+// 인스턴스만 센다. 셀지는 가지가 아니라 식 인스턴스의 낡음 표시가 정한다 - 공유한 인스턴스는 처음 붙는 가지에도 낡은
+// 값을 줄 수 있다. 다시 센 값이 바뀌면 그래프가 결과 leaf에 기록하고, 통지는 attach를 호출한 VM이 attach가 끝난 뒤에 한다.
+// `${rows[cursor].title}`에서 꺼진 동안 cursor가 바뀌었으면 세는 동안 READ_LEAF가 읽는 leafIndex가 바뀌어 그래프가
+// leaf 간선을 고친다.
+const restoreBranchSubs = (store: Store, graph: TRegionGraph, branch: TBranch): void => {
   const { leafIndices, updateFns, exprInstanceIndices } = branch;
   for (let i = 0; i < leafIndices.length; i++) {
     store.subscribe(leafIndices[i], updateFns[i]);
@@ -168,7 +163,7 @@ const restoreBranchSubs = (store: Store, exprs: TExprInstanceLayer, branch: TBra
   }
   if (exprInstanceIndices !== null) {
     for (let i = 0; i < exprInstanceIndices.length; i++) {
-      exprs.recountPending(exprInstanceIndices[i]);
+      graph.request(exprInstanceIndices[i]);
     }
   }
   branch.everAttached = true;
@@ -199,7 +194,7 @@ const detachOneBranch = (
 // 컨텐츠 앞에 끼어들어 역순이 된다(회차 안 @if 버그).
 const attachOneBranch = (
   store: Store,
-  exprs: TExprInstanceLayer,
+  graph: TRegionGraph,
   regionPool: Pool<TRegion>,
   branchPool: Pool<TBranch>,
   anchor: ChildNode,
@@ -210,13 +205,13 @@ const attachOneBranch = (
   if (branch.nodes.length === 0 || anchor.nextSibling !== branch.nodes[0]) {
     anchor.after(...branch.nodes);
   }
-  restoreBranchSubs(store, exprs, branch);
+  restoreBranchSubs(store, graph, branch);
   // branch.nodes 마지막 노드(없으면 anchor 자신)가 이 가지의 끝 - 단 그게 자식 region anchor면
   // 그 자식이 붙인 노드가 진짜 끝이다.
   let last: ChildNode = branch.nodes.length ? (branch.nodes[branch.nodes.length - 1] as ChildNode) : anchor;
   for (const childRegionIndex of branch.childRegionIndices) {
     const child = regionPool.entries[childRegionIndex];
-    const childLast = child.attach(store, exprs, regionPool, branchPool, child);
+    const childLast = child.attach(store, graph, regionPool, branchPool, child);
     if (child.anchor === last) {
       last = childLast; // 마지막 노드가 이 자식 anchor였으면 자식 끝으로 확장
     }
@@ -236,12 +231,12 @@ const detachIf = (store: Store, regionPool: Pool<TRegion>, branchPool: Pool<TBra
 // 균일 처리된다(분기 없음).
 const attachIf = (
   store: Store,
-  exprs: TExprInstanceLayer,
+  graph: TRegionGraph,
   regionPool: Pool<TRegion>,
   branchPool: Pool<TBranch>,
   region: TRegion,
 ): ChildNode => {
-  return attachOneBranch(store, exprs, regionPool, branchPool, region.anchor, region.branchIndices[region.shownIndex]);
+  return attachOneBranch(store, graph, regionPool, branchPool, region.anchor, region.branchIndices[region.shownIndex]);
 };
 
 const tailIf = (region: TRegion): number | undefined => region.branchIndices[region.shownIndex];
@@ -275,7 +270,7 @@ export const appendIfRegion = (
 // 전역 branchIndex는 region.branchIndices[shownIndex]로 한 번 더 푼다.
 export const activateIf = (
   store: Store,
-  exprs: TExprInstanceLayer,
+  graph: TRegionGraph,
   regionPool: Pool<TRegion>,
   branchPool: Pool<TBranch>,
   regionIndex: number,
@@ -296,7 +291,7 @@ export const activateIf = (
     // 방금 build하며 구독은 현재 가지에 모인 채다(즉시 구독 안 함, attachIf가 켠다).
   }
   region.shownIndex = shownIndex; // attach가 shownIndex로 가지를 찾으므로 먼저 갱신
-  attachIf(store, exprs, regionPool, branchPool, region);
+  attachIf(store, graph, regionPool, branchPool, region);
 };
 
 // ── @for: 가지가 회차 리스트, 전부 동시에 보인다 ──────────────────────────
@@ -314,14 +309,14 @@ const detachFor = (store: Store, regionPool: Pool<TRegion>, branchPool: Pool<TBr
 // 역순 버그가 없다.
 const attachFor = (
   store: Store,
-  exprs: TExprInstanceLayer,
+  graph: TRegionGraph,
   regionPool: Pool<TRegion>,
   branchPool: Pool<TBranch>,
   region: TRegion,
 ): ChildNode => {
   let after: ChildNode = region.anchor;
   for (const branchIndex of region.branchIndices) {
-    after = attachOneBranch(store, exprs, regionPool, branchPool, after, branchIndex);
+    after = attachOneBranch(store, graph, regionPool, branchPool, after, branchIndex);
   }
   return after;
 };
@@ -392,7 +387,7 @@ const branchTailNode = (
 // attachFor처럼 직전 회차가 실제로 남긴 끝 뒤에 잇는다(회차 안 @if 컨텐츠까지 - branch.nodes만 보면 역순).
 export const attachGrownIterations = (
   store: Store,
-  exprs: TExprInstanceLayer,
+  graph: TRegionGraph,
   regionPool: Pool<TRegion>,
   branchPool: Pool<TBranch>,
   regionIndex: number,
@@ -402,7 +397,7 @@ export const attachGrownIterations = (
   const prev = alreadyAttachedCount > 0 ? branchPool.entries[region.branchIndices[alreadyAttachedCount - 1]] : null;
   let tail = prev ? branchTailNode(regionPool, branchPool, prev, region.anchor) : region.anchor;
   for (let i = alreadyAttachedCount; i < region.branchIndices.length; i++) {
-    tail = attachOneBranch(store, exprs, regionPool, branchPool, tail, region.branchIndices[i]);
+    tail = attachOneBranch(store, graph, regionPool, branchPool, tail, region.branchIndices[i]);
   }
 };
 
@@ -410,13 +405,13 @@ export const attachGrownIterations = (
 // 떼기)와는 별개 - detach는 @if swap에서도 쓰여 free하면 안 되므로 안 섞는다. 호출 전 detach가
 // 이미 끝난 상태를 가정한다(truncateFor가 detachOneBranch 후 부른다). 자식 먼저, 자기 나중(리프부터).
 //
-// 가지가 든 식 인스턴스(보간 식, IF_EXPR 조건)도 여기서 반납한다(exprs.graph.removeObserver). 인스턴스의 observer 수가 0이 되면
+// 가지가 든 식 인스턴스(보간 식, IF_EXPR 조건)도 여기서 반납한다(graph.removeObserver). 인스턴스의 observer 수가 0이 되면
 // 결과 leaf까지 store에 돌려준다. 반납하기 전에 이 가지가 건 incoming edge를 지운다. 자식 region을 먼저 반납하므로
 // 이 가지가 실은 식 인스턴스가 시작점인 간선(자식 @if의 조건 식 인스턴스, 자식 개수 @for의 행 수 식 인스턴스에서
 // 나가는 간선)은 그 인스턴스를 반납할 때 이미 지워져 있다. 가지가 연 scope의 scopeUid도 여기서 반납한다.
 const freeBranchTree = (
   store: Store,
-  exprs: TExprInstanceLayer,
+  graph: TRegionGraph,
   scopeParentPool: TScopeParentPool,
   regionPool: Pool<TRegion>,
   branchPool: Pool<TBranch>,
@@ -424,15 +419,15 @@ const freeBranchTree = (
 ): void => {
   const branch = branchPool.entries[branchIndex];
   for (const childRegionIndex of branch.childRegionIndices) {
-    freeRegionTree(store, exprs, scopeParentPool, regionPool, branchPool, childRegionIndex);
+    freeRegionTree(store, graph, scopeParentPool, regionPool, branchPool, childRegionIndex);
   }
   if (branch.exprInstanceIndices !== null) {
     const { edgeStartNode, edgeKind, edgeLabel } = branch;
     for (const exprInstanceIndex of branch.exprInstanceIndices) {
       if (edgeStartNode !== NO_EDGE_START) {
-        exprs.graph.removeEdge(edgeStartNode, exprInstanceIndex, edgeKind, edgeLabel);
+        graph.removeEdge(edgeStartNode, exprInstanceIndex, edgeKind, edgeLabel);
       }
-      exprs.graph.removeObserver(exprInstanceIndex);
+      graph.removeObserver(exprInstanceIndex);
     }
   }
   if (branch.scopeUids !== null) {
@@ -446,7 +441,7 @@ const freeBranchTree = (
 // region(regionIndex)이 든 모든 branch를 재귀 free한 뒤 이 region 칸을 반납한다.
 const freeRegionTree = (
   store: Store,
-  exprs: TExprInstanceLayer,
+  graph: TRegionGraph,
   scopeParentPool: TScopeParentPool,
   regionPool: Pool<TRegion>,
   branchPool: Pool<TBranch>,
@@ -454,7 +449,7 @@ const freeRegionTree = (
 ): void => {
   const region = regionPool.entries[regionIndex];
   for (const branchIndex of region.branchIndices) {
-    freeBranchTree(store, exprs, scopeParentPool, regionPool, branchPool, branchIndex);
+    freeBranchTree(store, graph, scopeParentPool, regionPool, branchPool, branchIndex);
   }
   regionPool.release(regionIndex);
 };
@@ -463,7 +458,7 @@ const freeRegionTree = (
 // freeBranchTree(칸 반납)를 부른다 - 둘이 별개인 이유는 freeBranchTree 주석 참고.
 export const truncateFor = (
   store: Store,
-  exprs: TExprInstanceLayer,
+  graph: TRegionGraph,
   scopeParentPool: TScopeParentPool,
   regionPool: Pool<TRegion>,
   branchPool: Pool<TBranch>,
@@ -473,7 +468,7 @@ export const truncateFor = (
   const branchIndices = regionPool.entries[regionIndex].branchIndices;
   for (let i = branchIndices.length - 1; i >= count; i--) {
     detachOneBranch(store, regionPool, branchPool, branchIndices[i]);
-    freeBranchTree(store, exprs, scopeParentPool, regionPool, branchPool, branchIndices[i]);
+    freeBranchTree(store, graph, scopeParentPool, regionPool, branchPool, branchIndices[i]);
   }
   branchIndices.length = count;
 };
@@ -483,7 +478,7 @@ export const truncateFor = (
 // 보므로 무손상이다(요소는 store에서 안 움직이고 목록만 당겨진다) - 재빌드/재바인딩 없음.
 export const removeBranchAt = (
   store: Store,
-  exprs: TExprInstanceLayer,
+  graph: TRegionGraph,
   scopeParentPool: TScopeParentPool,
   regionPool: Pool<TRegion>,
   branchPool: Pool<TBranch>,
@@ -492,6 +487,6 @@ export const removeBranchAt = (
 ): void => {
   const branchIndices = regionPool.entries[regionIndex].branchIndices;
   detachOneBranch(store, regionPool, branchPool, branchIndices[i]);
-  freeBranchTree(store, exprs, scopeParentPool, regionPool, branchPool, branchIndices[i]);
+  freeBranchTree(store, graph, scopeParentPool, regionPool, branchPool, branchIndices[i]);
   branchIndices.splice(i, 1);
 };
