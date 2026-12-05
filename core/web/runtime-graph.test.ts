@@ -854,6 +854,45 @@ test("고르기 간선도 묶음 간선도 없는 블록 노드는 부모 블록
   assert.deepEqual(evaluated, [1]);
 });
 
+test("group 간선이 있는 회차 블록 노드 아래의 블록 노드는 그 회차 번호가 행 수보다 작을 때만 평가한다", () => {
+  // 개수 @for의 회차 2 블록 노드 안에 블록 노드가 하나 더 있고 그 블록 노드가 x(1)를 observe한다. root 블록 노드가
+  // 행 수 노드(0)를 observe하고 그 값이 1이라 회차 2는 평가 대상이 아니다.
+  const { graph, evaluated } = graphOf({ 1: { value: "x" } });
+  graph.addEdge(ROOT_BLOCK_NODE, 0, EDGE_OBSERVE, 0);
+  graph.setValue(0, 1);
+  graph.addEdge(ROOT_BLOCK_NODE, FOR_BLOCK_NODE, EDGE_OWN, 0);
+  graph.addEdge(FOR_BLOCK_NODE, ROW_BLOCK_NODE, EDGE_OWN, 0);
+  graph.addEdge(0, ROW_BLOCK_NODE, EDGE_GROUP, 2);
+  graph.addEdge(ROW_BLOCK_NODE, THEN_BLOCK_NODE, EDGE_OWN, 0);
+  graph.addEdge(THEN_BLOCK_NODE, 1, EDGE_OBSERVE, 0);
+  graph.markStale(1);
+
+  assert.equal(graph.request(1), false);
+  assert.deepEqual(evaluated, []);
+
+  graph.setValue(0, 3);
+
+  assert.equal(graph.request(1), true);
+  assert.deepEqual(evaluated, [1]);
+});
+
+test("고르기 간선이 있던 블록 노드를 지운 뒤 그 번호를 부모 없는 블록 노드가 재사용하면 지운 조건을 따르지 않는다", () => {
+  // `@if (c) { ${x} }`의 then 블록 노드를 지운 뒤, 같은 번호를 root처럼 부모 없는 블록 노드가 받아 x(1)를 observe한다.
+  // c(0)는 false다.
+  const { graph, evaluated } = graphOf({ 1: { value: "x" } });
+  graph.addEdge(ROOT_BLOCK_NODE, 0, EDGE_OBSERVE, 0);
+  graph.setValue(0, false);
+  graph.addEdge(ROOT_BLOCK_NODE, THEN_BLOCK_NODE, EDGE_OWN, 0);
+  graph.addEdge(0, THEN_BLOCK_NODE, EDGE_CHOOSE, LABEL_THEN);
+  graph.removeBlockNode(THEN_BLOCK_NODE);
+
+  graph.addEdge(THEN_BLOCK_NODE, 1, EDGE_OBSERVE, 0);
+  graph.markStale(1);
+
+  assert.equal(graph.request(1), true);
+  assert.deepEqual(evaluated, [1]);
+});
+
 test("observe하는 블록 노드 중 하나라도 평가 대상이면 평가한다", () => {
   // root 블록 노드와 `@if (c) { ${x} }`의 then 블록 노드가 함께 x(1)를 observe한다. root 블록 노드가 c(0)를
   // observe하고 c는 false다.

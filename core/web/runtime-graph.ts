@@ -104,6 +104,13 @@ export class RuntimeGraph {
   private marked: number[] = [];
   // 노드 번호로 인덱싱한다. 노드 종류(NODE_CALC, NODE_TERNARY)다. createNode가 기록한다.
   private kinds: TNodeKind[] = [];
+  // 블록 노드의 조건. 블록 노드 번호로 인덱싱하고, 그 블록 노드와 조상 중 고르기 간선이나 group 간선이 들어오는
+  // 가장 가까운 블록 노드 번호를 담는다. 그런 블록 노드가 없으면 undefined다. 블록 노드가 평가 대상인지는 이 블록
+  // 노드로 들어오는 간선만 보고 정한다(isBlockNodeActive). 블록 노드로 간선이 걸릴 때 기록한다(addEdge) - 블록
+  // 노드는 부모의 조건이 정해진 뒤에 own 간선으로 붙는다.
+  //   `@if (c) { @for (row of rows) { ${x} } }`의 행 블록 노드는 then 블록 노드를 담고, root 바로 아래 배열 @for의
+  //   행 블록 노드는 undefined다.
+  private conditionOf: Array<number | undefined> = [];
   // 다시 평가한 계산 식이 읽은 leaf가 달라진 자리([자리, leafIndex, ...]). 풀의 reevaluate가 채우면 곧바로 leaf 간선을
   // 고친다. 평가할 때마다 배열을 만들지 않고 비우며 재사용한다.
   private rereadLeaves: number[] = [];
@@ -163,6 +170,13 @@ export class RuntimeGraph {
   addEdge = (startNode: number, endNode: number, kind: TEdgeKind, label: number): void => {
     addToList(this.outgoing[kind], startNode, endNode, label);
     addToList(this.incoming[kind], endNode, startNode, label);
+    // 조건 간선이 들어오는 블록 노드는 자기가 조건이다. own 간선으로 붙는 자식은 부모의 조건을 따르되, 이미 자기가
+    // 조건인 블록 노드는 덮지 않는다.
+    if (kind === EDGE_CHOOSE || kind === EDGE_GROUP) {
+      this.conditionOf[endNode] = endNode;
+    } else if (kind === EDGE_OWN && this.conditionOf[endNode] !== endNode) {
+      this.conditionOf[endNode] = this.conditionOf[startNode];
+    }
   };
 
   // 양 끝, 종류, label이 같은 간선 하나를 지운다. 값 입력 간선이면 시작점을 읽는 쪽이, observer 간선이면 끝점을
@@ -179,6 +193,7 @@ export class RuntimeGraph {
 
   // 블록 노드를 지운다. observe하던 노드로 가는 observer 간선을 모두 지워, 다른 observer도 값 입력으로 읽는 노드도
   // 없는 노드를 반납한다. 블록 노드로 들어오는 고르기, 묶음, own 간선도 지운다. 자식 블록 노드는 호출자가 먼저 지운다.
+  // 번호를 재사용하는 블록 노드가 옛 조건을 따르지 않게 conditionOf도 지운다.
   removeBlockNode = (blockNode: number): void => {
     // removeEdge가 이 목록에서 간선을 하나씩 빼므로, 지울 때마다 목록을 다시 읽어 끝 간선부터 지운다.
     let observed = this.outgoing[EDGE_OBSERVE][blockNode];
@@ -195,6 +210,7 @@ export class RuntimeGraph {
         incoming = this.incoming[kind][blockNode];
       }
     }
+    this.conditionOf[blockNode] = undefined;
   };
 
   // leaf 간선이 아직 없는 node에 자리 순서의 leafIndex 목록으로 간선을 건다. 목록은 복사하지 않고 그래프가 가진다.
@@ -450,24 +466,23 @@ export class RuntimeGraph {
     return false;
   };
 
-  // 블록 노드가 평가 대상인가. 들어오는 고르기 간선이 있으면 시작점이 평가 대상이면서 그 값이 label과 맞는 간선이,
-  // 묶음 간선이 있으면 행 번호가 행 수보다 작은 간선이 하나라도 있어야 한다. 둘 다 없으면(root, @if와 @for 블록 노드,
-  // 배열 @for의 행, 조건이 식이 아닌 @if의 가지) own 간선으로 부모 블록 노드를 따르고, 부모가 없으면(root) 평가 대상이다.
+  // 블록 노드가 평가 대상인가. 블록 노드의 조건(conditionOf)이 없으면(root, 조건 없이 root까지 이어지는 블록 노드)
+  // 평가 대상이다. 있으면 그 조건 블록 노드로 들어오는 간선으로 정한다 - 고르기 간선이면 시작점이 평가 대상이면서 그
+  // 값이 label과 맞는 간선이, group 간선이면 행 번호가 행 수보다 작은 간선이 하나라도 있어야 한다.
   //
-  // 고르기 간선이 있으면 부모로 올라가지 않는다. 시작점인 조건 식을 요청하면 그 조건 식을 observe하는 부모 쪽 블록
-  // 노드가 판정된다. 시작점이 평가 대상인지까지 보는 이유는 겹친 @if다. `@if (c1) { @if (c2) { ${x} } }`에서 c1이
-  // false면 c2는 평가하지 않아 값이 낡았다. 그 낡은 값이 then과 맞아도 x를 평가하면 안 된다.
+  // 조건 블록 노드에서 더 위로 올라가지 않는다. 시작점인 조건 식을 요청하면 그 조건 식을 observe하는 바깥 블록 노드가
+  // 판정된다. 시작점이 평가 대상인지까지 보는 이유는 겹친 @if다. `@if (c1) { @if (c2) { ${x} } }`에서 c1이 false면
+  // c2는 평가하지 않아 값이 낡았다. 그 낡은 값이 then과 맞아도 x를 평가하면 안 된다.
   private isBlockNodeActive = (blockNode: number): boolean => {
-    const chooseIncoming = this.incoming[EDGE_CHOOSE][blockNode];
+    const condition = this.conditionOf[blockNode];
+    if (condition === undefined) {
+      return true;
+    }
+    const chooseIncoming = this.incoming[EDGE_CHOOSE][condition];
     if (chooseIncoming !== undefined) {
       return this.someEdgeChooses(chooseIncoming);
     }
-    const groupIncoming = this.incoming[EDGE_GROUP][blockNode];
-    if (groupIncoming !== undefined) {
-      return this.someRowInCount(groupIncoming);
-    }
-    const ownIncoming = this.incoming[EDGE_OWN][blockNode];
-    return ownIncoming === undefined || this.isBlockNodeActive(ownIncoming[0]);
+    return this.someRowInCount(this.incoming[EDGE_GROUP][condition]);
   };
 
   // 낡음 표시와 바뀐 leaf 자리 비트를 지우고 노드를 평가해 값을 기록한다. 평가하기 전에 지워, throw해도 다음 flush로
@@ -647,6 +662,7 @@ export class RuntimeGraph {
     this.changedLeafPositions.length = 0;
     this.marked.length = 0;
     this.kinds.length = 0;
+    this.conditionOf.length = 0;
     this.changedNodes.length = 0;
   };
 }
