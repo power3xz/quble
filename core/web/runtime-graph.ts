@@ -526,9 +526,13 @@ export class RuntimeGraph {
   // 달라진 자리(rereadLeaves)의 leaf 간선을 고친다.
   private reevaluateCalc = (node: number, changedLeafPositions: number, previous: unknown): unknown => {
     const changedInputPositions = this.requestInputs(node);
-    // 입력을 요청하다 다른 노드를 평가하며 이 배열을 사용했을 수 있어, 입력을 요청한 뒤에 비운다.
+    // 입력을 요청하다 다른 노드를 평가하며 이 배열을 사용했을 수 있어, 입력을 요청한 뒤에 비운다. length 대입은 V8이
+    // 런타임 함수로 처리해 비어 있어도 비용이 든다. READ_LEAF가 없는 식은 배열을 채우지 않아 대개 비어 있으므로 그때는
+    // 건너뛴다.
     const rereadLeaves = this.rereadLeaves;
-    rereadLeaves.length = 0;
+    if (rereadLeaves.length !== 0) {
+      rereadLeaves.length = 0;
+    }
     const value = this.exprs.reevaluate(node, changedLeafPositions, changedInputPositions, previous, rereadLeaves);
     for (let i = 0; i < rereadLeaves.length; i += 2) {
       this.setLeafEdge(node, rereadLeaves[i], rereadLeaves[i + 1]);
