@@ -31,6 +31,7 @@ type TNodeExprs = Pick<
   | "isExprOperand"
   | "operandValue"
   | "operandLeafIndexOf"
+  | "leafValue"
   | "setInputValue"
   | "triggerCountOf"
   | "evaluate"
@@ -581,9 +582,10 @@ export class RuntimeGraph {
   // 때 평가하지 않는다.
   private operandValue = (node: number, position: number): unknown => {
     // 자리에 leaf 간선이 있으면 store leaf를 읽는 잎이다. 잎이 읽는 leaf는 scope로 정해져 바뀌지 않아 간선을
-    // 그대로 두고 값만 꺼낸다. 식인 피연산자의 자리는 늘 -1이다.
-    if ((this.leafIncoming[node] as number[])[position] >= 0) {
-      return this.exprs.operandValue(node, position);
+    // 그대로 두고, 걸어 둔 leafIndex로 값만 읽는다. 식인 피연산자의 자리는 늘 -1이다.
+    const leafIndex = (this.leafIncoming[node] as number[])[position];
+    if (leafIndex >= 0) {
+      return this.exprs.leafValue(leafIndex);
     }
     let input = this.inputAt(node, position);
     if (input !== NO_INPUT) {

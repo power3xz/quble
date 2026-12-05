@@ -241,6 +241,10 @@ export class ExprInstancePool {
     return this.evaluator.slotValue(pairs, operand.ref, operand.offset, 0, null);
   };
 
+  // store leaf의 값. 그래프가 leaf 간선을 건 삼항 피연산자를 다시 꺼낼 때, 피연산자에서 leafIndex를 다시 구하지 않고
+  // 걸어 둔 leafIndex로 읽는다.
+  leafValue = (leafIndex: number): unknown => this.store.get(leafIndex);
+
   // 삼항의 입력 자리 position의 피연산자가 읽는 leafIndex. 상수이거나 store leaf가 아니면 -1이다. 그래프가 이 leaf로
   // leaf 간선을 건다.
   operandLeafIndexOf = (exprInstanceIndex: number, position: number): number => {

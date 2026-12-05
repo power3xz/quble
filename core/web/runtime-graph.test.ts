@@ -54,10 +54,13 @@ const graphOf = (fakeExprs: Record<number, TFakeExpr> = {}) => {
   const shared = new Map<string, number>();
   const inputValues: unknown[][] = [];
   // 그래프가 호출한 기록. evaluated는 처음 평가하거나 다시 평가한 노드, reevaluated는 다시 평가할 때 받은 바뀐 leaf 자리와
-  // 바뀐 입력 자리, read는 꺼낸 삼항 피연산자 자리, written은 결과 leaf에 기록한 [노드, 값], freed는 반납한 노드다.
+  // 바뀐 입력 자리, read는 꺼낸 삼항 피연산자 자리, leafReads는 leafValue로 읽은 leafIndex, written은 결과 leaf에 기록한
+  // [노드, 값], freed는 반납한 노드다. leafValues는 leafValue가 돌려줄 store 값이다 - 테스트가 leafIndex 자리에 넣는다.
   const evaluated: number[] = [];
   const reevaluated: Array<[number, number, number]> = [];
   const read: number[] = [];
+  const leafReads: number[] = [];
+  const leafValues: unknown[] = [];
   const written: Array<[number, unknown]> = [];
   const freed: number[] = [];
   const exprOf = (node: number): TFakeExpr => fakeExprs[globalExprIndices[node] ?? node] ?? {};
@@ -100,6 +103,10 @@ const graphOf = (fakeExprs: Record<number, TFakeExpr> = {}) => {
       return exprOf(node).operands?.[position];
     },
     operandLeafIndexOf: (node, position) => exprOf(node).operandLeaves?.[position] ?? -1,
+    leafValue: (leafIndex) => {
+      leafReads.push(leafIndex);
+      return leafValues[leafIndex];
+    },
     setInputValue: (node, position, value) => {
       inputValues[node] ??= [];
       if (Object.is(inputValues[node][position], value)) {
@@ -126,7 +133,7 @@ const graphOf = (fakeExprs: Record<number, TFakeExpr> = {}) => {
       written.push([node, value]);
     },
   });
-  return { graph, inputValues, evaluated, reevaluated, read, written, freed };
+  return { graph, inputValues, evaluated, reevaluated, read, leafReads, leafValues, written, freed };
 };
 
 // 이 파일의 노드는 모두 scope 하나에 있다.
@@ -739,6 +746,24 @@ test("삼항 노드는 cond가 falsy가 되면 거짓 갈래만 꺼내고, 떠�
   assert.equal(graph.isEdgeActive(node, THEN_POSITION), false);
   assert.deepEqual(graph.leafEdgesOf(node), [-1, -1, -1]);
   assert.equal(graph.leafReadersOf(5), undefined);
+});
+
+test("삼항 노드는 leaf 간선을 건 피연산자를 다시 꺼낼 때 그 leafIndex로 store 값을 읽는다", () => {
+  // 참 갈래는 leaf 5를 읽는다. 처음 고를 때는 풀이 피연산자에서 leafIndex와 값을 꺼내 leaf 간선을 걸고, 다시 평가할
+  // 때는 풀에 피연산자를 묻지 않고 걸어 둔 leafIndex로 읽는다.
+  const ternary: TFakeExpr = { kind: NODE_TERNARY, operands: [1, "then", "else"], operandLeaves: [-1, 5, -1] };
+  const { graph, read, leafReads, leafValues } = graphOf({ [TERNARY_EXPR]: ternary });
+  const node = graph.createNode(TERNARY_EXPR, [], SCOPE_UID);
+  graph.request(node);
+  read.length = 0;
+  leafValues[5] = "then2";
+
+  graph.markStale(node);
+  graph.request(node);
+
+  assert.deepEqual(read, [COND_POSITION], "참 갈래는 풀에 묻지 않는다");
+  assert.deepEqual(leafReads, [5]);
+  assert.equal(graph.valueOf(node), "then2");
 });
 
 test("삼항 노드는 고른 갈래의 식만 입력 노드로 연결해 평가하고, 고르지 않은 갈래의 식은 연결하지 않는다", () => {
