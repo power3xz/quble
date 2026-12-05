@@ -15,6 +15,7 @@ import {
   THEN_POSITION,
   type TNodeKind,
 } from "./expr-layer.ts";
+import type { LeafStoreSubject } from "./leaf-store.ts";
 import type { TScope } from "./scope.ts";
 
 type TNodeExprs = Pick<
@@ -31,13 +32,14 @@ type TNodeExprs = Pick<
   | "isExprOperand"
   | "operandValue"
   | "operandLeafIndexOf"
-  | "leafValue"
   | "setInputValue"
   | "triggerCountOf"
   | "evaluate"
   | "reevaluate"
   | "writeResult"
 >;
+
+type TLeafReader = Pick<LeafStoreSubject, "get">;
 
 // 고르기 간선. 식 노드 -> 블록 노드. 시작점은 @if의 조건 식이고 끝점은 then이나 else 가지의 블록 노드, label은
 // LABEL_THEN이나 LABEL_ELSE다. `@if (c) { ${x} }`면 `[c] --(then)--> [then 블록 노드] --observer--> [x]`이고, flush의
@@ -122,9 +124,13 @@ export class RuntimeGraph {
   // evaluate나 reevaluate를, 삼항이면 operandValue를 호출한다. 다시 평가한 값이 바뀌면 writeResult를, 노드를 반납할 때
   // free를 호출한다.
   private exprs: TNodeExprs;
+  // leaf 값을 읽는 store. store는 모든 층이 읽는 기반 층이라 그래프도 직접 읽는다. 쓰기는 정해진 경로(결과 leaf는
+  // 풀의 writeResult)로만 해, 그래프에는 get만 준다.
+  private store: TLeafReader;
 
-  constructor(exprs: TNodeExprs) {
+  constructor(exprs: TNodeExprs, store: TLeafReader) {
     this.exprs = exprs;
+    this.store = store;
   }
 
   // (globalExprIndex, scopeUid)로 공유 중인 노드를 찾아 돌려준다. 없으면 만들어(createNode) 공유 표에 올린다. VM이
@@ -585,7 +591,7 @@ export class RuntimeGraph {
     // 그대로 두고, 걸어 둔 leafIndex로 값만 읽는다. 식인 피연산자의 자리는 늘 -1이다.
     const leafIndex = (this.leafIncoming[node] as number[])[position];
     if (leafIndex >= 0) {
-      return this.exprs.leafValue(leafIndex);
+      return this.store.get(leafIndex);
     }
     let input = this.inputAt(node, position);
     if (input !== NO_INPUT) {

@@ -601,7 +601,7 @@ export class VM {
       this.exprLevels,
       this.scopeParentPool,
     );
-    this.graph = new RuntimeGraph(this.exprInstancePool);
+    this.graph = new RuntimeGraph(this.exprInstancePool, this.store);
     this.store.setDeriveStage(this.evaluateChangedLeafReaders);
     this.blockPool = new Pool();
     this.rootScope = rootScope;

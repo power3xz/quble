@@ -54,8 +54,9 @@ const graphOf = (fakeExprs: Record<number, TFakeExpr> = {}) => {
   const shared = new Map<string, number>();
   const inputValues: unknown[][] = [];
   // 그래프가 호출한 기록. evaluated는 처음 평가하거나 다시 평가한 노드, reevaluated는 다시 평가할 때 받은 바뀐 leaf 자리와
-  // 바뀐 입력 자리, read는 꺼낸 삼항 피연산자 자리, leafReads는 leafValue로 읽은 leafIndex, written은 결과 leaf에 기록한
-  // [노드, 값], freed는 반납한 노드다. leafValues는 leafValue가 돌려줄 store 값이다 - 테스트가 leafIndex 자리에 넣는다.
+  // 바뀐 입력 자리, read는 풀에서 꺼낸 삼항 피연산자 자리, leafReads는 그래프가 store에서 읽은 leafIndex, written은 결과
+  // leaf에 기록한 [노드, 값], freed는 반납한 노드다. leafValues는 가짜 store가 돌려줄 값이다 - 테스트가 leafIndex 자리에
+  // 넣는다.
   const evaluated: number[] = [];
   const reevaluated: Array<[number, number, number]> = [];
   const read: number[] = [];
@@ -72,67 +73,71 @@ const graphOf = (fakeExprs: Record<number, TFakeExpr> = {}) => {
     }
     return expr.value;
   };
-  const graph = new RuntimeGraph({
-    create: (globalExprIndex, _pairs, scopeUid) => {
-      const node = globalExprIndices.length;
-      globalExprIndices.push(globalExprIndex);
-      scopeUids.push(scopeUid);
-      return node;
+  const graph = new RuntimeGraph(
+    {
+      create: (globalExprIndex, _pairs, scopeUid) => {
+        const node = globalExprIndices.length;
+        globalExprIndices.push(globalExprIndex);
+        scopeUids.push(scopeUid);
+        return node;
+      },
+      findShared: (globalExprIndex, scopeUid) => shared.get(`${globalExprIndex}:${scopeUid}`) ?? NOT_SHARED,
+      markShared: (node) => {
+        shared.set(`${globalExprIndices[node]}:${scopeUids[node]}`, node);
+      },
+      free: (node) => {
+        freed.push(node);
+      },
+      kindOf: (node) => exprOf(node).kind ?? NODE_CALC,
+      eagerInputCountOf: (node) => {
+        const expr = exprOf(node);
+        if (expr.kind === NODE_TERNARY) {
+          return expr.inputs?.[COND_POSITION] === undefined ? 0 : 1;
+        }
+        return expr.inputs?.length ?? 0;
+      },
+      inputGlobalExprIndexAt: (node, position) => exprOf(node).inputs?.[position] as number,
+      inputScopeUidOf: (node) => scopeUids[node],
+      pairsOf: () => [],
+      isExprOperand: (node, position) => exprOf(node).inputs?.[position] !== undefined,
+      operandValue: (node, position) => {
+        read.push(position);
+        return exprOf(node).operands?.[position];
+      },
+      operandLeafIndexOf: (node, position) => exprOf(node).operandLeaves?.[position] ?? -1,
+      setInputValue: (node, position, value) => {
+        inputValues[node] ??= [];
+        if (Object.is(inputValues[node][position], value)) {
+          return false;
+        }
+        inputValues[node][position] = value;
+        return true;
+      },
+      triggerCountOf: (node) => exprOf(node).leaves?.length ?? 0,
+      evaluate: (node, leaves) => {
+        const value = countOrThrow(node);
+        exprOf(node).leaves?.forEach((leafIndex, triggerNumber) => {
+          leaves[triggerNumber] = leafIndex;
+        });
+        return value;
+      },
+      reevaluate: (node, changedLeafPositions, changedInputPositions, _previous, rereadLeaves) => {
+        reevaluated.push([node, changedLeafPositions, changedInputPositions]);
+        const value = countOrThrow(node);
+        rereadLeaves.push(...(exprOf(node).rereadLeaves ?? []));
+        return value;
+      },
+      writeResult: (node, value) => {
+        written.push([node, value]);
+      },
     },
-    findShared: (globalExprIndex, scopeUid) => shared.get(`${globalExprIndex}:${scopeUid}`) ?? NOT_SHARED,
-    markShared: (node) => {
-      shared.set(`${globalExprIndices[node]}:${scopeUids[node]}`, node);
+    {
+      get: (leafIndex) => {
+        leafReads.push(leafIndex);
+        return leafValues[leafIndex];
+      },
     },
-    free: (node) => {
-      freed.push(node);
-    },
-    kindOf: (node) => exprOf(node).kind ?? NODE_CALC,
-    eagerInputCountOf: (node) => {
-      const expr = exprOf(node);
-      if (expr.kind === NODE_TERNARY) {
-        return expr.inputs?.[COND_POSITION] === undefined ? 0 : 1;
-      }
-      return expr.inputs?.length ?? 0;
-    },
-    inputGlobalExprIndexAt: (node, position) => exprOf(node).inputs?.[position] as number,
-    inputScopeUidOf: (node) => scopeUids[node],
-    pairsOf: () => [],
-    isExprOperand: (node, position) => exprOf(node).inputs?.[position] !== undefined,
-    operandValue: (node, position) => {
-      read.push(position);
-      return exprOf(node).operands?.[position];
-    },
-    operandLeafIndexOf: (node, position) => exprOf(node).operandLeaves?.[position] ?? -1,
-    leafValue: (leafIndex) => {
-      leafReads.push(leafIndex);
-      return leafValues[leafIndex];
-    },
-    setInputValue: (node, position, value) => {
-      inputValues[node] ??= [];
-      if (Object.is(inputValues[node][position], value)) {
-        return false;
-      }
-      inputValues[node][position] = value;
-      return true;
-    },
-    triggerCountOf: (node) => exprOf(node).leaves?.length ?? 0,
-    evaluate: (node, leaves) => {
-      const value = countOrThrow(node);
-      exprOf(node).leaves?.forEach((leafIndex, triggerNumber) => {
-        leaves[triggerNumber] = leafIndex;
-      });
-      return value;
-    },
-    reevaluate: (node, changedLeafPositions, changedInputPositions, _previous, rereadLeaves) => {
-      reevaluated.push([node, changedLeafPositions, changedInputPositions]);
-      const value = countOrThrow(node);
-      rereadLeaves.push(...(exprOf(node).rereadLeaves ?? []));
-      return value;
-    },
-    writeResult: (node, value) => {
-      written.push([node, value]);
-    },
-  });
+  );
   return { graph, inputValues, evaluated, reevaluated, read, leafReads, leafValues, written, freed };
 };
 
@@ -750,7 +755,7 @@ test("삼항 노드는 cond가 falsy가 되면 거짓 갈래만 꺼내고, 떠�
 
 test("삼항 노드는 leaf 간선을 건 피연산자를 다시 꺼낼 때 그 leafIndex로 store 값을 읽는다", () => {
   // 참 갈래는 leaf 5를 읽는다. 처음 고를 때는 풀이 피연산자에서 leafIndex와 값을 꺼내 leaf 간선을 걸고, 다시 평가할
-  // 때는 풀에 피연산자를 묻지 않고 걸어 둔 leafIndex로 읽는다.
+  // 때는 풀에 피연산자를 묻지 않고 걸어 둔 leafIndex로 store에서 읽는다.
   const ternary: TFakeExpr = { kind: NODE_TERNARY, operands: [1, "then", "else"], operandLeaves: [-1, 5, -1] };
   const { graph, read, leafReads, leafValues } = graphOf({ [TERNARY_EXPR]: ternary });
   const node = graph.createNode(TERNARY_EXPR, [], SCOPE_UID);
