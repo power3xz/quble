@@ -523,14 +523,20 @@ export class RuntimeGraph {
   // 요청하다 throw하면 간선을 지워 반납한다(removeEdge) - 남겨 두면 세다 만 노드가 낡음 표시 없이 남아 다시 고를 때
   // 세지 않는다.
   private operandValue = (node: number, position: number): unknown => {
-    if (!this.exprs.isExprOperand(node, position)) {
-      this.setLeafEdge(node, position, this.exprs.operandLeafIndexOf(node, position));
+    // 자리에 leaf 간선이 있으면 store leaf를 읽는 잎이다. 잎이 읽는 leaf는 scope로 정해져 바뀌지 않아 간선을
+    // 그대로 두고 값만 꺼낸다. 식인 피연산자의 자리는 늘 -1이다.
+    if ((this.leafIncoming[node] as number[])[position] >= 0) {
       return this.exprs.operandValue(node, position);
     }
     let input = this.inputAt(node, position);
     if (input !== NO_INPUT) {
       this.request(input);
       return this.values[input];
+    }
+    // 간선도 연결한 입력 노드도 없으면 상수, store leaf가 아닌 잎, 처음 고른 갈래 중 하나다.
+    if (!this.exprs.isExprOperand(node, position)) {
+      this.setLeafEdge(node, position, this.exprs.operandLeafIndexOf(node, position));
+      return this.exprs.operandValue(node, position);
     }
     input = this.linkInput(node, position);
     try {
