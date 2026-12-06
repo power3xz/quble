@@ -140,8 +140,9 @@ freeBySize { 2 -> [10, 4],    2칸짜리 빈 블록이 10번과 4번에 있다
 **중간 회수가 값을 안 지우는 건 의도다.** 그 칸은 버킷이 잡고 있어 아무도 안 읽고,
 다음 alloc이 덮어쓴다. 지우는 건 순수 비용이다.
 
-`free`는 값과 버킷만 만지고 구독(`subscribers`)은 안 건드린다. 구독 회수는
-`removeBranchAt`(region.ts)이 한다.
+`free`는 값과 버킷만 만지고, 그 leaf를 읽는 쪽은 안 건드린다. 지우는 회차가 읽던 것은
+`removeBranchAt`(block.ts)이 free 전에 정리한다. 회차 밖의 인덱스 접근 식(`${rows[cursor].title}`)은
+회수된 leaf로 가는 leaf 간선을 들고 남다가, 다시 평가할 때 지금 요소의 leaf로 옮긴다.
 
 ## 4. 값이 바뀔 때 - set과 통지
 
