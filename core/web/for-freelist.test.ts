@@ -75,8 +75,8 @@ test("행을 다시 늘리면 반납된 scopeUid를 재사용해 scopeParentPool
   assert.equal(inst.scopeParentPool.entries.length, 15, "재사용했으니 길이 그대로");
 });
 
-// 제거된 회차의 @if 조건 구독이 store에 잔류하면, 이후 flag 토글이 free된(또는 재사용된) region을
-// 건드려 화면이 틀어진다. 구독이 회차 branch 생애에 묶여 free 때 해제되면 남은 회차만 반응한다.
+// 제거된 회차의 @if 조건 구독이 store에 잔류하면, 이후 flag 토글이 free된(또는 재사용된) @if 블록을
+// 건드려 화면이 틀어진다. 구독이 회차 가지 블록 생애에 묶여 free 때 해제되면 남은 회차만 반응한다.
 test("회차 제거 후 flag 토글: 잔류 구독 없이 남은 회차만 swap된다", () => {
   const { store, host } = instantiate("for_if_count", { n: 3, flag: true });
   assert.deepEqual(paragraphTexts(host), ["on", "on", "on"], "초기 n=3 모두 on");
@@ -85,9 +85,9 @@ test("회차 제거 후 flag 토글: 잔류 구독 없이 남은 회차만 swap�
   assert.deepEqual(paragraphTexts(host), ["off"], "남은 회차 1개만 off로 swap(잔재 회차 반응 없음)");
 });
 
-// 제거 후 재증가해 region 칸이 재사용된 상태에서 flag 토글 - 잔류 구독이 있으면 재사용된 region을
+// 제거 후 재증가해 블록 풀 칸이 재사용된 상태에서 flag 토글 - 잔류 구독이 있으면 재사용된 @if 블록을
 // 엉뚱하게 swap한다. 재사용된 회차들도 각자 정상 반응해야 한다.
-test("회차 재증가로 칸 재사용 후 flag 토글: 재사용 region도 정상 swap", () => {
+test("회차 재증가로 칸 재사용 후 flag 토글: 재사용 @if 블록도 정상 swap", () => {
   const { store, host } = instantiate("for_if_count", { n: 3, flag: true });
   store.set(0, 1); // n: 회차 2개 제거(구독 해제 + 칸 반납)
   store.set(0, 3); // n: 반납된 칸 재사용해 회차 2개 재생성
