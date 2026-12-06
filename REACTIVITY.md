@@ -178,7 +178,7 @@ push/removeAt = length 변경 -> `@for` 재구성. length가 **항목 인스턴�
 - `push` - 원소 하나(elemSize칸)를 발급해 값을 심고 `elemStartLeafIndices`에 시작 위치를 잇는다.
   그 다음 `store.set(sizeLeafIndex, 새 길이)`가 `@for` grow를 발화한다. `@for` 몸체가 이미 가진
   "원소 하나 심는 명령"을 재사용하므로 새 opcode가 필요 없다.
-- `removeAt` - 회차 branch를 떼고(`removeBranchAt`) 그 원소의 leaf들을 freelist로 회수,
+- `removeAt` - 회차 가지 블록을 떼고(`removeBranchAt`) 그 원소의 leaf들을 freelist로 회수,
   `elemStartLeafIndices`에서 제거. 중첩 배열이면 안쪽 배열의 길이 칸까지 함께 회수한다.
   뒤 요소의 `indexLeafIndices`를 당겨 인덱스가 자동 갱신된다.
 
@@ -308,22 +308,23 @@ payload 타입을 내듯 **같은 파이프라인으로 컴파일러가 생성**
 - **props 로컬 이름 -> 부모 leafIndex 연결.** `props.isOn`이 use-site에서 부모의 어느 상태로
   이어지는지 - 그 바인딩을 렌더 시 어떻게 거는지.
 
-## 8. `@if` = Region + 재진입 `interpret` + lazy build
+## 8. `@if` = @if 블록 + 재진입 `interpret` + lazy build
 
-클라 런타임에서 `@if`는 한 자리(**Region**)에서 두 가지(then/else) 중 하나만 보인다. @if의 본질은
+클라 런타임에서 `@if`는 한 자리(**@if 블록**)에서 두 가지(then/else 가지 블록) 중 하나만 보인다. 블록은
+런타임 그래프의 블록 노드이고, @if 블록에서 두 가지 블록으로 own 간선을 건다(`core/web/block.ts`). @if의 본질은
 "분기에 따라 어떤 컴포넌트가 보이고 안 보이는 것 = 미래 가능성의 인코딩(양쪽 가지를 다 안다)".
 그래서 두 불변을 지킨다: **해석 != build**(양쪽 청사진은 알되 활성 가지만 노드/구독을 만든다),
 **안 보이는 가지는 구독 0**(set에 반응하지 않는다).
 
 ### 핵심 결정 - 인스턴스화 루프를 재진입 가능하게
 
-`interpret(startPc, endPc, regionIndex, branchIndex)` 하나가 "**한 가지를 build하는 단위**"다.
+`interpret(..., startPc, endPc, startBranchBlockNode, ...)` 하나가 "**한 가지를 build하는 단위**"다.
 최초 인스턴스화/lazy swap build/중첩 if가 전부 이 함수 하나로 통일된다.
 
-- **IF를 만날 때마다 Region을 1개 생성**하고, 자식 가지는 **재귀 `interpret` 호출**로 들어간다.
+- **IF를 만날 때마다 @if 블록을 1개 생성**하고, 자식 가지는 **재귀 `interpret` 호출**로 들어간다.
   활성 가지는 즉시 재귀 build, 비활성 가지는 `lazyBuild` 클로저만 심어 둔다(노드 0/구독 0).
-- 한 `interpret` 호출 = 한 가지라, 그 안에서 region/branch는 **불변**이다. IF는 자기 region을
-  안 바꾸고 자식 region을 재귀에 넘긴 뒤 `pc`를 IF_END 다음으로 점프할 뿐. 그래서 **중첩 if의
+- 한 `interpret` 호출 = 한 가지라, 그 안에서 가지 블록은 **불변**이다. IF는 자기 가지 블록을
+  안 바꾸고 자식 가지 블록을 재귀에 넘긴 뒤 `pc`를 IF_END 다음으로 점프할 뿐. 그래서 **중첩 if의
   컨텍스트 추적을 수동 스택이 아니라 JS 호출 스택(재귀)이 대신**한다.
 - 코드 범위는 마커로 이미 표시돼 있다 - then = IF다음~ELSE, else = ELSE다음~IF_END. 추가 마커
   불필요(점프/길이 operand는 #거부). IF 진입 시점엔 ELSE/IF_END 위치를 모르므로 `skipBranch`
@@ -331,28 +332,29 @@ payload 타입을 내듯 **같은 파이프라인으로 컴파일러가 생성**
 
 ### lazy build - 비활성 가지는 첫 swap 때 build
 
-각 가지는 **생애 첫 활성화 때 딱 한 번** build(`branch.built`)되고, 이후엔 detach/attach만 한다.
-초기 활성화도 swap과 동일 경로(`activateBranch`)를 탄다 - `activateBranch`가 첫 활성화면
+각 가지는 **생애 첫 활성화 때 딱 한 번** build(`built`)되고, 이후엔 detach/attach만 한다.
+초기 활성화도 swap과 동일 경로(`activateIf`)를 탄다 - `activateIf`가 첫 활성화면
 `lazyBuild()` 호출/구독 복원/anchor 뒤 부착을 일괄한다. "런타임 생성 + 제거 없음, append만"과 일관.
 
-- **비활성 가지 안의 중첩 if는 skip돼 Region이 안 생긴다** -> 그 가지를 swap으로 처음 build할 때
-  비로소 생성된다. 그래서 `regions` 수 = 실제로 build된 가지들이 품은 IF 수.
-- swap 시 노드는 가지 루트에서만 detach/attach(자손 DOM은 따라온다), 구독은 자식 Region까지
-  **재귀로** 끊고/복원한다(`shownIndex`로 활성 자식만). off/on 비대칭은 region.ts 참고.
+- **비활성 가지 안의 중첩 if는 skip돼 @if 블록이 안 생긴다** -> 그 가지를 swap으로 처음 build할 때
+  비로소 생성된다. 그래서 @if 블록 수 = 실제로 build된 가지들이 품은 IF 수.
+- swap 시 노드는 가지 루트에서만 detach/attach(자손 DOM은 따라온다), 통지 구독은 자식 블록까지
+  **재귀로** 끊고/복원한다(`shownIndex`로 활성 자식만). 자식 블록 목록은 그래프의 own 간선이다. off/on
+  비대칭은 block.ts 참고.
 
 ### 거부한 대안
 
 - **양쪽 가지 eager build** - 단순하나 안 보이는 가지의 build 비용을 항상 치른다(벤치 build 약점).
   lazy build로 "보이는 한 가지만 build"가 되어 최초 build가 React/Svelte와 동급이 된다.
-- **수동 region/branch 스택 유지** - 한 루프로 IF->ELSE->IF_END를 순차 처리하며 스택 push/pop.
-  재귀 `interpret`이 같은 일을 JS 호출 스택으로 해내므로 제거했다(스택 3개 -> `branch` 상수 1개).
+- **수동 @if/가지 스택 유지** - 한 루프로 IF->ELSE->IF_END를 순차 처리하며 스택 push/pop.
+  재귀 `interpret`이 같은 일을 JS 호출 스택으로 해내므로 제거했다(스택 3개 -> `startBranchBlockNode` 인자 1개).
 - **점프/길이 operand** - 가지 경계를 바이트코드에 박지 않는다. `skipBranch`의 depth 카운팅으로
   런타임에 찾는다(마커만으로 충분, 인코딩을 키우지 않는다).
 
-### 전제 - `@for` 도입 시 재검토
+### `@for` 안의 `@if`
 
-"IF 위치 1개 -> Region 1개"는 지금 `@for`가 없어 성립한다. for의 각 항목이 같은 IF를 품으면
-"IF x 반복 횟수"만큼 Region이 생겨 이 1:1 전제가 깨진다. `@for` 설계 때 함께 다룬다.
+IF 위치 하나에 @if 블록이 하나가 아니다. `@for`의 회차마다 가지 블록이 있고 각 회차가 IF를 해석하므로,
+"IF x 반복 횟수"만큼 @if 블록이 생긴다. 블록 번호는 블록 풀(`Pool`)의 자리 번호라 IF 위치와 무관하다.
 
 ## 구현 현황
 
@@ -365,9 +367,9 @@ payload 타입을 내듯 **같은 파이프라인으로 컴파일러가 생성**
 - [x] 배열 = arrayPool 앵커 + plant(#3.2) - store에 색인 1칸, 원소는 arrayPool로. 진입 때 다 채움.
 - [x] `@for` - `FOR_RAW`/`FOR_COUNT_VAR`(숫자)/`FOR_ARRAY_VAR`(배열). 회차변수 `${item}`/`${item.f}`
       보간, 회차변수 객체 필드 자식 전달, fullname `[$n]` 인덱스.
-- [x] `@if` Region + 재진입 `interpret` + lazy build(#8) - 활성 가지만 build/구독, 비활성은 첫 swap
-      때 build. 단일/중첩/형제 if, 합성 경계 넘는 if. (`core/web/runtime-interpreter.ts`, `region.ts`)
-- [x] free list - `@for` 회차 제거 시 branch/region/arrayPool 칸을 freelist로 회수/재사용
-      (`freeBranches`/`freeRegions`/`freeArrays`, `truncateFor`).
+- [x] `@if` 블록 + 재진입 `interpret` + lazy build(#8) - 활성 가지만 build/구독, 비활성은 첫 swap
+      때 build. 단일/중첩/형제 if, 합성 경계 넘는 if. (`core/web/runtime-interpreter.ts`, `block.ts`)
+- [x] free list - `@for` 회차 제거 시 블록 풀/arrayPool 칸을 freelist로 회수/재사용
+      (`Pool`의 `free`, `truncateFor`).
 - [ ] 배열 length 토픽/push/pop 반응 - 지금 배열은 정적(초기 요소만). #4는 목표.
 - [ ] 객체 일괄 set(#5 동적 인덱스), 핸들러가 set할 수 있는 범위(ISSUES.md).

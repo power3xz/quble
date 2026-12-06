@@ -1,8 +1,8 @@
 // 배열이 자기 요소를 인덱스로 쓰는 경우 - `${nums[nums[0]]}`.
 //
-// nums[0]이 0이면 안쪽 READ_LEAF(nums[0])와 바깥 READ_LEAF(nums[nums[0]])가 같은 요소 leaf를 읽어, 그 leaf의
-// 변수 목록에 둘이 함께 든다. 그 leaf가 바뀌면 안쪽 변수 몫으로 바깥 READ_LEAF의 구독을 옮기는데, 옮기며
-// 바로 그 변수 목록에서 바깥 변수를 뺀다. 도는 중인 목록이 줄어도 나머지를 맞게 돌아야 한다.
+// nums[0]이 0이면 안쪽 READ_LEAF(nums[0])와 바깥 READ_LEAF(nums[nums[0]])가 같은 요소 leaf를 읽는다. 그 leaf가
+// 바뀌면 바깥 READ_LEAF가 읽는 요소가 달라져 그 leaf 간선만 다른 요소의 leaf로 옮겨 간다. 옮긴 뒤에도 안쪽은
+// 옛 요소를, 바깥은 새 요소를 맞게 따라가야 한다.
 
 import assert from "node:assert/strict";
 import { before, test } from "node:test";

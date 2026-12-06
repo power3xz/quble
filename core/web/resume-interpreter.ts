@@ -1,10 +1,11 @@
-// resume 해석기 - SSR이 그린 DOM에 바이트코드의 구멍(값 텍스트, 동적 속성, 이벤트, region)만 연결한다.
+// resume 해석기 - SSR이 그린 DOM에 바이트코드의 구멍(값 텍스트, 동적 속성, 이벤트, 블록)만 연결한다.
 //
 // 노드를 새로 만들지 않는다. 바이트코드가 요구하는 순서로 SSR DOM의 노드를 앞순회로 꺼내 쓰고, 안에 구멍이
 // 없는 정적 서브트리(static-spans.ts)는 요소 하나만 받고 자손을 방문하지 않는다. 첫 그리기만 이 해석기가
 // 한다. 그 뒤의 lazy build(꺼진 @if 가지가 켜질 때)와 @for grow는 vm.ts의 VM이 한다 -
 // 바인딩과 이벤트 위임도 그 인스턴스의 것을 불러, 이 해석기가 건 것과 이후 건 것이 한 곳에 모인다.
 
+import { NO_EDGE_START } from "./block.ts";
 import { TAGS } from "./dom-tables.ts";
 import {
   OP_ATTR_G,
@@ -41,7 +42,6 @@ import {
   OP_TEXT_VAR,
   operandLen,
 } from "./opcodes.ts";
-import { NO_EDGE_START } from "./region.ts";
 import { CONST, RAW, STORE, scopeWithIteration, slotKind, slotRef, type TScope } from "./scope.ts";
 import { NO_PARENT_SCOPE_UID } from "./scope-uid.ts";
 import { staticElementEnds } from "./static-spans.ts";
@@ -52,10 +52,10 @@ import { nodesOf, snapshotStacks, type TSlotPlaceholderContent, type TWalkStacks
 //   <!--qb:empty-->  값이 빈 텍스트 노드 자리 - 빈 텍스트 노드로 바꾼다(resume이 새로 만드는 유일한 노드)
 const TEXT_BOUNDARY_MARK = "";
 const EMPTY_TEXT_MARK = "qb:empty";
-const REGION_ANCHOR_PREFIX = "qb:region#";
+const BLOCK_ANCHOR_PREFIX = "qb:block#";
 
 // SSR 페이지가 head에 이미 넣은 리소스 - <link href>, 또는 인라인한 <style data-qb-href>. 속성은 상대 경로일
-// 수 있어 둘 다 문서 주소 기준으로 푼 값끼리 견준다. about:blank 문서처럼 풀 기준이 없으면 문자열 그대로 견준다.
+// 수 있어 둘 다 문서 주소 기준으로 푼 값끼리 비교한다. about:blank 문서처럼 풀 기준이 없으면 문자열 그대로 비교한다.
 const resolveHref = (href: string): string => {
   try {
     return new URL(href, document.baseURI).href;
@@ -148,10 +148,10 @@ export class ResumeInterpreter {
 
   anchor = (): Comment => {
     const node = this.next();
-    if (node.nodeType === node.COMMENT_NODE && (node as Comment).data.startsWith(REGION_ANCHOR_PREFIX)) {
+    if (node.nodeType === node.COMMENT_NODE && (node as Comment).data.startsWith(BLOCK_ANCHOR_PREFIX)) {
       return node as Comment;
     }
-    throw this.mismatch("region 앵커", node);
+    throw this.mismatch("블록 앵커", node);
   };
 
   // 다 꺼냈는지 - 남았으면 SSR과 런타임이 다른 것을 그렸다.
@@ -187,7 +187,7 @@ export class ResumeInterpreter {
     compId: number,
     startPc: number,
     endPc: number,
-    startBranchIndex: number,
+    startBranchBlockNode: number,
     pathPrefix: string,
     loopIndexBase: number,
     walkStacks: TWalkStacks,
@@ -261,7 +261,7 @@ export class ResumeInterpreter {
             pending as HTMLElement,
             compId,
             argumentSourcePairs,
-            startBranchIndex,
+            startBranchBlockNode,
             walkStacks,
             loopIndexBase,
           );
@@ -298,7 +298,7 @@ export class ResumeInterpreter {
         case OP_TEXT_VAR:
         case OP_TEXT_EXPR: {
           const node = this.text();
-          vm.bindValueSlot(op, pc, node, compId, argumentSourcePairs, startBranchIndex, walkStacks, loopIndexBase);
+          vm.bindValueSlot(op, pc, node, compId, argumentSourcePairs, startBranchBlockNode, walkStacks, loopIndexBase);
           pc += operandLen(op);
           addTop(node);
           break;
@@ -326,7 +326,7 @@ export class ResumeInterpreter {
           const { exprInstanceIndex, value } = vm.addExprInstance(
             vm.globalExprIndexOf(compId, u8at()),
             argumentSourcePairs,
-            startBranchIndex,
+            startBranchBlockNode,
             walkStacks,
             loopIndexBase,
           );
@@ -368,7 +368,7 @@ export class ResumeInterpreter {
             pathPrefix,
             loopIndexBase,
             walkStacks: snapshotStacks(walkStacks),
-            branchIndex: startBranchIndex,
+            branchBlockNode: startBranchBlockNode,
           };
           pc = contentEndPc + 1;
           break;
@@ -385,7 +385,7 @@ export class ResumeInterpreter {
               content.compId,
               content.startPc,
               content.endPc,
-              content.branchIndex,
+              content.branchBlockNode,
               content.pathPrefix,
               content.loopIndexBase,
               content.walkStacks,
@@ -402,14 +402,14 @@ export class ResumeInterpreter {
           const childPrefix = pathPrefix ? `${pathPrefix}.${segment}` : segment;
           segment = null;
           const childDef = vm.module.defs[childCompId];
-          walkStacks.scopeUidStack.push(vm.allocScopeUid(NO_PARENT_SCOPE_UID, startBranchIndex));
+          walkStacks.scopeUidStack.push(vm.allocScopeUid(NO_PARENT_SCOPE_UID, startBranchBlockNode));
           const childTops = this.interpret(
             vm,
             childArgumentSourcePairs,
             childCompId,
             childDef.codeOff,
             childDef.codeOff + childDef.codeLen,
-            startBranchIndex,
+            startBranchBlockNode,
             // biome-ignore lint/style/noNonNullAssertion: RENDER 지점엔 PUSH_PATH_SEGMENT가 깐 segment가 있어 childPrefix는 non-null(바이트코드 순서 보장)
             childPrefix!,
             walkStacks.loopIndexStack.length / 2,
@@ -429,7 +429,7 @@ export class ResumeInterpreter {
             pathPrefix,
             loopIndexBase,
             walkStacks,
-            startBranchIndex,
+            startBranchBlockNode,
             topsIfTop(),
           );
           break;
@@ -443,7 +443,7 @@ export class ResumeInterpreter {
             pathPrefix,
             loopIndexBase,
             walkStacks,
-            startBranchIndex,
+            startBranchBlockNode,
             topsIfTop(),
           );
           break;
@@ -458,7 +458,7 @@ export class ResumeInterpreter {
             bodyStart,
             forEndPc,
             topsIfTop(),
-            startBranchIndex,
+            startBranchBlockNode,
             argumentSourcePairs,
             compId,
             pathPrefix,
@@ -482,7 +482,7 @@ export class ResumeInterpreter {
               bodyStart,
               forEndPc,
               topsIfTop(),
-              startBranchIndex,
+              startBranchBlockNode,
               argumentSourcePairs,
               compId,
               pathPrefix,
@@ -497,7 +497,7 @@ export class ResumeInterpreter {
               bodyStart,
               forEndPc,
               topsIfTop(),
-              startBranchIndex,
+              startBranchBlockNode,
               argumentSourcePairs,
               compId,
               pathPrefix,
@@ -516,7 +516,7 @@ export class ResumeInterpreter {
           const { exprInstanceIndex, value } = vm.addExprInstance(
             vm.globalExprIndexOf(compId, localExprIndex),
             argumentSourcePairs,
-            startBranchIndex,
+            startBranchBlockNode,
             walkStacks,
             loopIndexBase,
           );
@@ -527,7 +527,7 @@ export class ResumeInterpreter {
             bodyStart,
             forEndPc,
             topsIfTop(),
-            startBranchIndex,
+            startBranchBlockNode,
             argumentSourcePairs,
             compId,
             pathPrefix,
@@ -549,7 +549,7 @@ export class ResumeInterpreter {
             bodyStart,
             forEndPc,
             topsIfTop(),
-            startBranchIndex,
+            startBranchBlockNode,
             argumentSourcePairs,
             compId,
             pathPrefix,
@@ -574,7 +574,7 @@ export class ResumeInterpreter {
     bodyStart: number,
     forEndPc: number,
     tops: ChildNode[] | null,
-    startBranchIndex: number,
+    startBranchBlockNode: number,
     argumentSourcePairs: TScope,
     compId: number,
     pathPrefix: string,
@@ -587,7 +587,7 @@ export class ResumeInterpreter {
         i,
         bodyStart,
         forEndPc,
-        startBranchIndex,
+        startBranchBlockNode,
         scopeWithIteration(argumentSourcePairs, RAW, i, RAW, i),
         compId,
         pathPrefix,
@@ -602,37 +602,36 @@ export class ResumeInterpreter {
     }
   };
 
-  // 숫자 count 반응 @for. region과 처음 회차는 SSR 노드에 연결하고, count가 늘 때의 회차는 VM이 노드를 만든다.
-  // edgeStartNode는 runtime-interpreter.ts reactiveCountFor와 같다.
+  // 숫자 count 반응 @for. @for 블록과 처음 회차는 SSR 노드에 연결하고, count가 늘 때의 회차는 VM이 노드를 만든다.
+  // countNode는 runtime-interpreter.ts reactiveCountFor와 같다.
   reactiveCountFor = (
     vm: VM,
     countLeafIndex: number,
-    edgeStartNode: number,
+    countNode: number,
     bodyStart: number,
     forEndPc: number,
     tops: ChildNode[] | null,
-    branchIndex: number,
+    branchBlockNode: number,
     argumentSourcePairs: TScope,
     compId: number,
     pathPrefix: string,
     loopIndexBase: number,
     walkStacks: TWalkStacks,
   ) => {
-    const forRegionIndex = vm.openForRegion(branchIndex, countLeafIndex, this.anchor());
-    const region = vm.regionAt(forRegionIndex);
-    tops?.push(region.anchor);
+    const forBlockNode = vm.openForBlock(branchBlockNode, this.anchor());
+    tops?.push(vm.blockOf(forBlockNode).anchor as Comment);
 
     const stacks = snapshotStacks(walkStacks);
 
     // 처음 회차는 SSR 노드에서 연결한다.
     const resumeIteration = (i: number) => {
-      const newBranchIndex = vm.appendIteration(forRegionIndex, edgeStartNode, i);
-      vm.branchAt(newBranchIndex).nodes = vm.buildIteration(
+      const newBranchBlockNode = vm.appendIteration(forBlockNode, countNode);
+      vm.blockOf(newBranchBlockNode).nodes = vm.buildIteration(
         RAW,
         i,
         bodyStart,
         forEndPc,
-        newBranchIndex,
+        newBranchBlockNode,
         scopeWithIteration(argumentSourcePairs, RAW, i, RAW, i),
         compId,
         pathPrefix,
@@ -642,14 +641,14 @@ export class ResumeInterpreter {
     };
     // count가 늘 때의 회차는 노드를 새로 만든다.
     const growIteration = (i: number) => {
-      const newBranchIndex = vm.appendIteration(forRegionIndex, edgeStartNode, i);
-      vm.branchAt(newBranchIndex).nodes = nodesOf(
+      const newBranchBlockNode = vm.appendIteration(forBlockNode, countNode);
+      vm.blockOf(newBranchBlockNode).nodes = nodesOf(
         vm.buildIteration(
           RAW,
           i,
           bodyStart,
           forEndPc,
-          newBranchIndex,
+          newBranchBlockNode,
           scopeWithIteration(argumentSourcePairs, RAW, i, RAW, i),
           compId,
           pathPrefix,
@@ -665,9 +664,9 @@ export class ResumeInterpreter {
     }
 
     const onCount = (v: unknown) => {
-      vm.resizeFor(forRegionIndex, Number(v) || 0, growIteration);
+      vm.resizeFor(forBlockNode, Number(v) || 0, growIteration);
     };
-    vm.subscribeOnBranch(branchIndex, countLeafIndex, onCount);
+    vm.subscribeOnBranch(branchBlockNode, countLeafIndex, onCount);
   };
 
   // 배열 반응 @for - reactiveCountFor와 같은 구조에서 회차변수 slot이 그 요소 leaf에 붙는다.
@@ -677,7 +676,7 @@ export class ResumeInterpreter {
     bodyStart: number,
     forEndPc: number,
     tops: ChildNode[] | null,
-    branchIndex: number,
+    branchBlockNode: number,
     argumentSourcePairs: TScope,
     compId: number,
     pathPrefix: string,
@@ -687,24 +686,22 @@ export class ResumeInterpreter {
     const info = vm.arrayInfoOf(arrayLeafIndex);
     const sizeLeafIndex = vm.ensureIterationLeaves(info);
 
-    const forRegionIndex = vm.openForRegion(branchIndex, sizeLeafIndex, this.anchor());
-    info.forRegionIndices.push(forRegionIndex);
-    const region = vm.regionAt(forRegionIndex);
-    tops?.push(region.anchor);
+    const forBlockNode = vm.openForBlock(branchBlockNode, this.anchor());
+    info.forBlockNodes.push(forBlockNode);
+    tops?.push(vm.blockOf(forBlockNode).anchor as Comment);
 
     const stacks = snapshotStacks(walkStacks);
 
-    // 배열 @for의 행은 부모 가지의 간선을 물려받는다(runtime-interpreter.ts reactiveArrayFor와 같다).
-    const { edgeStartNode, edgeLabel } = vm.branchAt(branchIndex);
+    // 배열 @for의 회차는 group 간선이 없다(runtime-interpreter.ts reactiveArrayFor와 같다).
     const resumeIteration = (i: number) => {
-      const newBranchIndex = vm.appendIteration(forRegionIndex, edgeStartNode, edgeLabel);
+      const newBranchBlockNode = vm.appendIteration(forBlockNode, NO_EDGE_START);
       const indexLeaf = info.indexLeafIndices[i];
-      vm.branchAt(newBranchIndex).nodes = vm.buildIteration(
+      vm.blockOf(newBranchBlockNode).nodes = vm.buildIteration(
         STORE,
         indexLeaf,
         bodyStart,
         forEndPc,
-        newBranchIndex,
+        newBranchBlockNode,
         scopeWithIteration(argumentSourcePairs, STORE, info.elemStartLeafIndices[i], STORE, indexLeaf),
         compId,
         pathPrefix,
@@ -713,15 +710,15 @@ export class ResumeInterpreter {
       ) as ChildNode[]; // 이 해석기는 늘 배열을 낸다
     };
     const growIteration = (i: number) => {
-      const newBranchIndex = vm.appendIteration(forRegionIndex, edgeStartNode, edgeLabel);
+      const newBranchBlockNode = vm.appendIteration(forBlockNode, NO_EDGE_START);
       const indexLeaf = info.indexLeafIndices[i];
-      vm.branchAt(newBranchIndex).nodes = nodesOf(
+      vm.blockOf(newBranchBlockNode).nodes = nodesOf(
         vm.buildIteration(
           STORE,
           indexLeaf,
           bodyStart,
           forEndPc,
-          newBranchIndex,
+          newBranchBlockNode,
           scopeWithIteration(argumentSourcePairs, STORE, info.elemStartLeafIndices[i], STORE, indexLeaf),
           compId,
           pathPrefix,
@@ -736,9 +733,9 @@ export class ResumeInterpreter {
     }
 
     const onSize = () => {
-      vm.resizeFor(forRegionIndex, info.elemStartLeafIndices.length, growIteration);
+      vm.resizeFor(forBlockNode, info.elemStartLeafIndices.length, growIteration);
     };
-    vm.subscribeOnBranch(branchIndex, sizeLeafIndex, onSize);
+    vm.subscribeOnBranch(branchBlockNode, sizeLeafIndex, onSize);
   };
 
   // IF - 조건 슬롯을 그대로 조건 칸으로 쓴다. pc는 IF operand 직후이고 IF_END 다음 pc를 돌려준다.
@@ -750,7 +747,7 @@ export class ResumeInterpreter {
     pathPrefix: string,
     loopIndexBase: number,
     walkStacks: TWalkStacks,
-    branchIndex: number,
+    branchBlockNode: number,
     tops: ChildNode[] | null,
   ): number => {
     const condScopeIndex = this.code[pc++];
@@ -758,7 +755,7 @@ export class ResumeInterpreter {
     const condIsConst = slotKind(argumentSourcePairs, condScopeIndex) === CONST;
     const condRef = slotRef(argumentSourcePairs, condScopeIndex);
     const condLeafIndex = condIsConst ? -1 : condRef + condOffset;
-    return this.buildIfRegion(
+    return this.buildIfBlock(
       vm,
       pc,
       condLeafIndex,
@@ -769,12 +766,12 @@ export class ResumeInterpreter {
       pathPrefix,
       loopIndexBase,
       walkStacks,
-      branchIndex,
+      branchBlockNode,
       tops,
     );
   };
 
-  // IF_EXPR - 식의 결과를 담을 파생 칸을 잡고, 식이 읽는 칸을 구독해 다시 센다. 그 뒤는 IF와 같다.
+  // IF_EXPR - 식의 결과를 담을 파생 칸을 잡고, 식이 읽는 칸을 구독해 다시 평가한다. 그 뒤는 IF와 같다.
   runIfExpr = (
     vm: VM,
     pc: number,
@@ -783,7 +780,7 @@ export class ResumeInterpreter {
     pathPrefix: string,
     loopIndexBase: number,
     walkStacks: TWalkStacks,
-    branchIndex: number,
+    branchBlockNode: number,
     tops: ChildNode[] | null,
   ): number => {
     const localExprIndex = this.code[pc++];
@@ -791,12 +788,12 @@ export class ResumeInterpreter {
     const { exprInstanceIndex, value } = vm.addExprInstance(
       globalExprIndex,
       argumentSourcePairs,
-      branchIndex,
+      branchBlockNode,
       walkStacks,
       loopIndexBase,
     );
     const condLeafIndex = vm.allocResultLeaf(exprInstanceIndex, value);
-    return this.buildIfRegion(
+    return this.buildIfBlock(
       vm,
       pc,
       condLeafIndex,
@@ -807,41 +804,41 @@ export class ResumeInterpreter {
       pathPrefix,
       loopIndexBase,
       walkStacks,
-      branchIndex,
+      branchBlockNode,
       tops,
     );
   };
 
-  // IF/IF_EXPR 공통 - then/else region을 만들고 지금 보이는 가지만 SSR 노드에 연결한다. 안 보이는 가지는
-  // VM이 lazyBuild를 심어 둔다(켜질 때 노드를 새로 만든다). resume하는 동안 VM의 해석기가 이 해석기라, VM이
+  // IF/IF_EXPR 공통 - @if 블록과 then/else 가지 블록을 만들고 지금 보이는 가지만 SSR 노드에 연결한다. 안 보이는
+  // 가지는 VM이 lazyBuild를 심어 둔다(켜질 때 노드를 새로 만든다). resume하는 동안 VM의 해석기가 이 해석기라, VM이
   // 보이는 가지를 만들 때 SSR 노드를 연결한다.
-  buildIfRegion = (
+  buildIfBlock = (
     vm: VM,
     pc: number,
     condLeafIndex: number,
-    edgeStartNode: number,
+    condNode: number,
     condInitial: unknown,
     argumentSourcePairs: TScope,
     compId: number,
     pathPrefix: string,
     loopIndexBase: number,
     walkStacks: TWalkStacks,
-    branchIndex: number,
+    branchBlockNode: number,
     tops: ChildNode[] | null,
   ): number => {
     const anchor = this.anchor();
     tops?.push(anchor);
-    return vm.openIfRegion(
+    return vm.openIfBlock(
       pc,
       condLeafIndex,
-      edgeStartNode,
+      condNode,
       condInitial,
       argumentSourcePairs,
       compId,
       pathPrefix,
       loopIndexBase,
       walkStacks,
-      branchIndex,
+      branchBlockNode,
       anchor,
     );
   };

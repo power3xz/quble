@@ -5,7 +5,7 @@
 #
 #   /          SSR HTML + resume
 #   /?nojs     SSR HTML만(스크립트 없음) - 서버가 보낸 그대로
-#   /?csr      SSR HTML 없이 클라이언트가 처음부터 그림 - resume과 견주는 용도
+#   /?csr      SSR HTML 없이 클라이언트가 처음부터 그림 - resume과 비교하는 용도
 #
 # 컴포넌트와 data는 quble-preview.sh와 같은 관례다(짝 파일 <name>.data.json, <name>.qubc.handlers.ts).
 # 서버가 이미 그 포트에 떠 있으면 내리고 다시 올린다.

@@ -158,7 +158,7 @@ SVG 계열은 없다 - `createElementNS`와 자손 네임스페이스 전파가 
                                          //   개수가 255까지라 쓰이는 인덱스는 0~254 - expr_index가
                                          //   표현할 수 있는 255는 나오지 않는다
                  exprs      : expr_count x (
-                   len  : u8             // code 바이트 수(최대 255). 삼항은 0 - 평가기가 세지 않는다
+                   len  : u8             // code 바이트 수(최대 255). 삼항은 0 - 평가기가 평가하지 않는다
                    code : [u8; len]      // 후위 표기 - 아래 <EXPR> opcode들
                  )
                  expr_inputs : <EXPR_INPUTS>   // 식 사이의 간선과 삼항 피연산자(#5.4)
@@ -275,8 +275,8 @@ opcode = `u8`. operand는 뒤에 가변으로 붙는다. **operand가 어느 풀
 | `SLOT_PLACEHOLDER_CONTENT_END` | 0x1c | -              | -                         | 콘텐츠 구간 끝 마커(`IF_END` 동형). 다음 op가 `PUSH_SLOT_PLACEHOLDER_CONTENT`가 아니면 콘텐츠 목록도 끝. |
 | `FILL_SLOT_PLACEHOLDER` | 0x1d | slot_placeholder_index: u16 | -          | `@slot(name)` 자리(**정의쪽**). 그 인덱스의 콘텐츠 구간을 **부모 컨텍스트**(argumentSourcePairs/compId/pathPrefix)로 해석해 이 자리에 끼운다. 안 채운 슬롯이면 아무것도 안 넣는다(미채움 허용). |
 | `IF_EXPR`         | 0x1e | expr_index: u8        | 컴포넌트 표현식 테이블     | 연산자가 붙은 조건으로 분기 시작(`@if (count > 0)`). 이후는 `IF`와 같다 - then 가지가 이어지고 `ELSE`/`IF_END`도 그대로. 런타임이 파생 칸을 잡고 식이 읽는 칸들을 구독해 그 칸에 결과를 넣는다(#5.2). |
-| `TEXT_EXPR`       | 0x1f | expr_index: u8        | 컴포넌트 표현식 테이블     | 연산자가 붙은 식을 텍스트로 출력(`${count * 2}`). 잎 하나짜리 보간은 `TEXT_VAR`로 간다. 값 자리라 파생 칸을 안 잡는다 - 식이 읽는 칸들을 구독해 바뀌면 다시 세어 그 자리에 쓴다(#5.3). |
-| `ATTR_G_EXPR`     | 0x20 | name:u16, expr_index:u8 | name=전역, value=표현식 테이블 | ` name="..."` 출력. name은 전역 상수풀 ID, 값은 식을 세어 얻는다(`id={count * 10}`). |
+| `TEXT_EXPR`       | 0x1f | expr_index: u8        | 컴포넌트 표현식 테이블     | 연산자가 붙은 식을 텍스트로 출력(`${count * 2}`). 잎 하나짜리 보간은 `TEXT_VAR`로 간다. 식의 결과를 파생 칸에 담고 그 칸을 통지 구독해, 값이 바뀌면 그 자리에 쓴다(#5.3). |
+| `ATTR_G_EXPR`     | 0x20 | name:u16, expr_index:u8 | name=전역, value=표현식 테이블 | ` name="..."` 출력. name은 전역 상수풀 ID, 값은 식을 평가해 얻는다(`id={count * 10}`). |
 | `ATTR_L_EXPR`     | 0x21 | name:u16, expr_index:u8 | name=컴포넌트 상수풀, value=표현식 테이블 | 위와 같고 name만 컴포넌트 상수풀 인덱스. |
 | `FOR_COUNT_EXPR`  | 0x22 | expr_index: u8        | 컴포넌트 표현식 테이블     | 횟수를 식으로 얻는 반복(`@for (x of n)`). 식의 값이 횟수다. 숫자 prop count인데 본문을 그리면 식 인스턴스가 생길 때 `FOR_COUNT_VAR` 대신 온다(#5.2). 이후는 `FOR_COUNT_VAR`의 STORE 경우와 같다. |
 | `PUSH_EXPR`       | 0x23 | expr_index: u8        | 컴포넌트 표현식 테이블     | 식으로 넘긴 합성 인자(`Comp(x={a * b})`). 식 인스턴스를 부모 가지에 싣고 그 결과 leaf를 `(STORE, 결과 leaf)`로 자식 인자 버퍼에 push한다. 슬롯 하나로 접히는 인자는 `PUSH_THROUGH`/`PUSH_FIELD`로 간다. 뒤따르는 `RENDER`가 소비. |
@@ -303,7 +303,7 @@ opcode = `u8`. operand는 뒤에 가변으로 붙는다. **operand가 어느 풀
     - `Comp(x={a * b})`(슬롯 하나로 안 접히는 식: 연산자, 인덱스 접근, `.length`) -> `PUSH_EXPR expr_index`:
       식 인스턴스를 만들어 그 결과 leaf를 `(STORE, 결과 leaf)`로 넘긴다. 결과는 원시여야 하고 자식 prop 타입과 같아야
       한다. 자식이 이 슬롯을 자기 식 안에서 읽으면 부모 식과 자식 식 사이에 그래프 간선이 없어, flush가 이번에
-      기록한 결과 leaf를 입력으로 읽는 식도 이어서 센다(core/web/EXPR-EVAL.md). SSR 렌더러는 센 값을 store에 넣지
+      기록한 결과 leaf를 입력으로 읽는 식도 이어서 평가한다(core/web/EXPR-EVAL.md). SSR 렌더러는 평가한 값을 store에 넣지
       않는다 - resume용 데이터에 실리지 않게 따로 둔다.
   - **싣는 건 값이 아니라 부모 scope의 (kind, index)**다. 같은 컴포넌트가 use-site마다 다른
     값을 받을 수 있어(# 정의 vs 사용) 전역 leafIndex가 아니라 부모 슬롯을 한 단계 풀어 준다.
@@ -330,7 +330,7 @@ opcode = `u8`. operand는 뒤에 가변으로 붙는다. **operand가 어느 풀
   - `FOR_RAW count:u16` - 리터럴 횟수(`@for (x of 3)`). 슬롯 안 거치고 직접 인라인.
   - `FOR_COUNT_VAR scope_index:u8, offset:u8` - count가 숫자 슬롯(`@for (x of n)`, 필드면
     `a.count`라 offset). 런타임이 그 leaf 값을 횟수로. STORE면 count leaf 구독으로 꼬리 회차를
-    늘리고/줄인다(전용 region). CONST(부모가 리터럴로 준 prop)는 안 변하니 인라인.
+    늘리고/줄인다(전용 `@for` 블록). CONST(부모가 리터럴로 준 prop)는 안 변하니 인라인.
   - `FOR_COUNT_EXPR expr_index:u8` - count가 숫자 슬롯인데 본문을 그리면 식 인스턴스가 생기는 반복. 그 슬롯
     하나를 읽는 식을 표현식 테이블에 넣고, 런타임은 그 식 인스턴스의 결과 칸을 count leaf처럼 구독한다(#5.2).
   - `FOR_ARRAY_VAR scope_index:u8, offset:u8` - count가 배열 슬롯(`@for (item of arr)`). 배열
@@ -443,9 +443,9 @@ if-else :  IF cond  [then]  ELSE  [else]  IF_END
 받는다 - 표현식 테이블을 거칠 이유가 없다.
 
 잎 하나짜리 조건도 본문을 그리면 식 인스턴스가 생기면 그 잎 하나를 읽는 식으로 `IF_EXPR`이 된다. 숫자 슬롯
-count의 `@for`도 같은 경우에 `FOR_COUNT_VAR` 대신 `FOR_COUNT_EXPR`이 된다. 조건 식 인스턴스가 본문 식
-인스턴스로 가는 간선(label then/else, 행 k)의 시작점이 되어, 본문이 떨어지는 flush에서 본문 식을 평가하지
-않게 한다(core/web/expr-graph.ts). 본문을 그리면 식 인스턴스가 생기는 경우는 본문에 `TEXT_EXPR`,
+count의 `@for`도 같은 경우에 `FOR_COUNT_VAR` 대신 `FOR_COUNT_EXPR`이 된다. 조건 식 노드가 본문의 가지
+블록 노드로 가는 간선(label then/else, 행 k)의 시작점이 되어, 본문이 떨어지는 flush에서 본문 식을 평가하지
+않게 한다(core/web/runtime-graph.ts). 본문을 그리면 식 인스턴스가 생기는 경우는 본문에 `TEXT_EXPR`,
 `ATTR_*_EXPR`, `IF_EXPR`, `FOR_COUNT_EXPR`, `RENDER` 중 하나가 있을 때다. `RENDER`는 자식 컴포넌트의 템플릿을
 보지 않고 식 인스턴스가 생긴다고 본다.
 
@@ -458,11 +458,11 @@ IF_EXPR expr_index  [then]  ELSE  [else]  IF_END
 **런타임이 `IF_EXPR`을 만나면 파생 칸(leaf) 하나를 잡는다.** 그 칸이 식의 결과를 담고, 분기는
 그 칸 **하나만** 구독한다. 그래서 분기 쪽 구조는 `IF`와 달라지지 않는다.
 
-1. 파생 칸을 하나 잡는다 - 지역(region)이 소유한다.
-2. 식 바이트를 훑어 `LoadVar`/`LoadArrayLength`/`LoadStringLength`가 가리키는 칸을 모으고,
-   그 칸들을 구독한다. 슬롯 kind가 CONST면 값이 안 변하니 구독하지 않는다.
-3. 식을 세어 결과를 파생 칸에 넣는다.
-4. 원본 칸 중 하나라도 바뀌면 식 전체를 다시 세어 파생 칸에 `set` 한다. 분기는 그 칸을 구독하고
+1. 식 노드를 만들어 IF를 담은 가지 블록에 싣는다(observer 간선).
+2. 식을 평가하며 `LoadVar`/`LoadArrayLength`/`LoadStringLength`가 읽은 칸으로 leaf 간선을 건다.
+   슬롯 kind가 CONST면 값이 안 변하니 간선을 걸지 않는다.
+3. 파생 칸을 하나 잡아 결과를 넣는다. 칸은 식 노드가 소유하고 식 노드를 반납할 때 함께 반납된다.
+4. 원본 칸 중 하나라도 바뀌면 식을 다시 평가해 파생 칸에 쓴다. 분기는 그 칸을 구독하고
    있으므로 평소의 값 변경과 똑같이 반응한다.
 
 **파생 칸 번호는 바이트코드에 없다.** 런타임이 발급한다 - `@for`가 요소를 늘리고 줄이며 칸을
@@ -473,7 +473,7 @@ IF_EXPR expr_index  [then]  ELSE  [else]  IF_END
 칸(`sizeLeafIndex` - `@for`가 쓰는 그 칸)을 구독하고, 문자열은 값 칸을 구독해 바뀔 때마다
 길이를 다시 잰다.
 
-**점프도 단락 평가(short-circuit) opcode도 없다.** `And`/`Or`는 후위 바이트에서 두 피연산자를 모두 센다. 오른쪽이 식인
+**점프도 단락 평가(short-circuit) opcode도 없다.** `And`/`Or`는 후위 바이트에서 두 피연산자를 모두 평가한다. 오른쪽이 식인
 `&&`/`||`는 컴파일러가 삼항으로 낸다(#5.4).
 
 왜 후위 표기이고 왜 테이블을 컴포넌트가 소유하는지는 DECISIONS.md "표현식 테이블 - 컴포넌트
@@ -486,14 +486,12 @@ IF_EXPR expr_index  [then]  ELSE  [else]  IF_END
 텍스트 보간(`${count * 2}`)과 속성값(`id={count * 10}`)에 연산자가 붙은 것. 잎 하나짜리는
 `TEXT_VAR`/`ATTR_*_VAR`가 그대로 받는다 - 표현식 테이블을 거칠 이유가 없다.
 
-**파생 칸을 안 잡는다.** `IF_EXPR`과 다른 점이다. 분기는 조건 칸 하나를 구독하는 구조라 식
-결과를 담을 칸이 필요하지만, 값 자리는 세어 나온 값을 그 자리에 바로 쓰므로 중간에 담을 데가
-없다.
+**파생 칸을 잡는다.** `IF_EXPR`과 같다. 값 자리는 그 칸을 통지 구독해, 식의 값이 바뀔 때만 쓴다.
 
-1. 식 바이트를 훑어 `LoadVar`/`LoadArrayLength`/`LoadStringLength`가 가리키는 칸을 모으고,
-   그 칸들을 구독한다(`IF_EXPR` 2단계와 같다).
-2. 식을 세어 텍스트 노드나 속성에 쓴다.
-3. 원본 칸 중 하나라도 바뀌면 식 전체를 다시 세어 같은 자리에 쓴다.
+1. 식 노드를 가지 블록에 싣고, 평가하며 읽은 칸으로 leaf 간선을 건다(`IF_EXPR` 1, 2단계와 같다).
+2. 파생 칸을 잡아 결과를 넣고, 텍스트 노드나 속성에 쓴다.
+3. 원본 칸 중 하나라도 바뀌면 식을 다시 평가해 파생 칸에 쓰고, 값이 바뀌었으면 통지 구독이 같은
+   자리에 쓴다.
 
 **값 자리가 받는 타입은 원시 셋(bool/number/string)이다.** 객체/배열은 통째로 문자열이 될 수
 없어 컴파일 에러다(SYNTAX.md #5.2).
@@ -502,7 +500,7 @@ IF_EXPR expr_index  [then]  ELSE  [else]  IF_END
 
 ## 5.4 삼항 - `expr_inputs`와 `LoadInput`
 
-삼항은 평가기가 세지 않는다. 런타임의 그래프가 조건을 읽고 고른 갈래만 요청한다. 그래서 삼항은 `exprs`에 바이트
+삼항은 평가기가 평가하지 않는다. 런타임의 그래프가 조건을 읽고 고른 갈래만 요청한다. 그래서 삼항은 `exprs`에 바이트
 없는(len 0) 자리를 갖고, 조건과 두 갈래는 `expr_inputs`에 `<REF>` 셋으로 적힌다. 식 보간, `IF_EXPR`, `REF`
 Expr는 식 번호 하나로 계산 식과 삼항을 함께 가리킨다.
 

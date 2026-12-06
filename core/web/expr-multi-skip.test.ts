@@ -1,5 +1,5 @@
-// 한 flush에서 읽는 leaf 여럿이 바뀌어도 바뀐 변수를 하나도 품지 않은 부분식은 건너뛴다.
-// 변수마다의 건너뛰기 표(varNumberToSkipPastOps)를 바뀐 변수 수만큼 함께 참조해, 잎 위치에서 모든 표에 항목이
+// 한 flush에서 읽는 leaf 여럿이 바뀌어도 바뀐 trigger를 하나도 품지 않은 부분식은 건너뛴다.
+// trigger마다의 건너뛰기 표(triggerNumberToSkipPastOps)를 바뀐 trigger 수만큼 함께 참조해, 잎 위치에서 모든 표에 항목이
 // 있을 때만 건너뛴다(expr-skip-table.ts).
 //
 // ((a + b) * c) - (d + e)
@@ -70,7 +70,7 @@ test("a와 c가 함께 바뀌면 둘 다 품지 않은 d + e만 건너뛴다", (
   assert.equal(writeCount(), 1);
 });
 
-test("a와 b가 함께 바뀌면 같은 부분식이라 d + e를 건너뛰고 한 번만 센다", () => {
+test("a와 b가 함께 바뀌면 같은 부분식이라 d + e를 건너뛰고 한 번만 평가한다", () => {
   const { store, text, writeCount, readsDuring } = instantiate();
   const reads = readsDuring(() =>
     store.batch(() => {
@@ -83,7 +83,7 @@ test("a와 b가 함께 바뀌면 같은 부분식이라 d + e를 건너뛰고 �
   assert.equal(writeCount(), 1);
 });
 
-test("a와 d가 함께 바뀌면 건너뛸 부분식이 없어 처음부터 센다", () => {
+test("a와 d가 함께 바뀌면 건너뛸 부분식이 없어 처음부터 평가한다", () => {
   const { store, text, readsDuring } = instantiate();
   const reads = readsDuring(() =>
     store.batch(() => {

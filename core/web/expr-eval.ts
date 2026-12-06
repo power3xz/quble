@@ -1,4 +1,4 @@
-// 식 평가 - 후위 바이트를 세고, 식 정의당 건너뛰기 표를 둔다(EXPR-EVAL.md). 구독은 여기서 걸지 않는다.
+// 식 평가 - 후위 바이트를 평가하고, 식 정의당 건너뛰기 표를 둔다(EXPR-EVAL.md). 구독은 여기서 걸지 않는다.
 
 import type { TArrayInfo } from "./array-info.ts";
 import {
@@ -70,11 +70,11 @@ const applyBinary = (op: number, left: unknown, right: unknown): unknown => {
   }
 };
 
-// 식을 처음 셀 때 runExpr에 넘기는 값 - 아무것도 건너뛰지 않는다.
+// 식을 처음 평가할 때 runExpr에 넘기는 값 - 아무것도 건너뛰지 않는다.
 export const SKIP_NOTHING: TSkipPastOps = {};
 
-// 입력 식이 없는 식을 셀 때 runExpr에 넘기는 inputValues. 셀 때마다 빈 배열을 새로 만들지 않고 이것을 함께 쓴다.
-// 자리를 채우지 않는다 - 입력이 있는 식은 처음 셀 때 자기 배열로 바꾼다(expr-layer.ts linkCalcInputs).
+// 입력 식이 없는 식을 평가할 때 runExpr에 넘기는 inputValues. 평가할 때마다 빈 배열을 새로 만들지 않고 이것을 함께
+// 쓴다. 자리를 채우지 않는다 - 입력이 있는 식은 처음 평가할 때 자기 배열로 바꾼다(expr-layer.ts linkCalcInputs).
 export const NO_INPUT_VALUES: unknown[] = [];
 
 // 식 평가 스택. runExpr마다 새로 만들지 않고 이것을 다시 쓴다. 식 평가는 동기이고 runExpr가 다시 부르지
@@ -90,7 +90,7 @@ export class ExprEvaluator {
   store: LeafStoreSubject;
   arrayPool: Pool<TArrayInfo>;
   // globalExprIndex -> 건너뛰기 표. undefined는 아직 만들지 않았다는 뜻이다. 평가기(VM)마다 따로 갖는다.
-  private exprTables: Array<TExprSkipTable | null | undefined> = [];
+  private exprTables: Array<TExprSkipTable | undefined> = [];
 
   constructor(constpool: TConstPool, exprBytes: Uint8Array[], store: LeafStoreSubject, arrayPool: Pool<TArrayInfo>) {
     this.constpool = constpool;
@@ -99,9 +99,8 @@ export class ExprEvaluator {
     this.arrayPool = arrayPool;
   }
 
-  // 식 정의당 건너뛰기 표 하나. 같은 globalExprIndex면 같은 표를 돌려준다. 변수가 32개를 넘는 식은
-  // null이고, 그것도 담아 두어 다시 판정하지 않는다.
-  skipTable = (globalExprIndex: number): TExprSkipTable | null => {
+  // 식 정의당 건너뛰기 표 하나. 같은 globalExprIndex면 같은 표를 돌려준다.
+  skipTable = (globalExprIndex: number): TExprSkipTable => {
     let table = this.exprTables[globalExprIndex];
     if (table === undefined) {
       table = buildSkipTable(this.exprBytes[globalExprIndex]);
@@ -110,37 +109,38 @@ export class ExprEvaluator {
     return table;
   };
 
-  // 식을 처음부터 센다. 값과 함께, 변수(expr-skip-table.ts)마다 읽은 leafIndex(varNumberToLeafIndex)를 낸다.
-  // 연산 결과는 cache에 써 둔다.
+  // 식을 처음부터 평가해 값을 돌려준다. trigger(expr-skip-table.ts)마다 읽은 leafIndex를 triggerNumberToLeafIndex의
+  // trigger 번호 자리에 넣는다. 호출하는 쪽이 trigger 수만큼의 길이로 -1을 채워 넘긴다. cache가 있으면 연산 결과를
+  // cache에 써 둔다.
   //
-  // 읽은 leafIndex는 구독할 칸이다. 세어 보지 않고는 알 수 없어 값과 함께 나온다 - 인덱스 접근은
-  // 어느 요소를 읽는지가 인덱스를 세어 봐야 정해진다. 범위 밖 에러로 식이 중간에 멈추면 못 읽은
-  // 변수는 -1이다.
+  // 읽은 leafIndex는 구독할 칸이다. 평가해 보지 않고는 알 수 없어 평가하면서 나온다 - 인덱스 접근은
+  // 어느 요소를 읽는지가 인덱스를 평가해 봐야 정해진다. 범위 밖 에러로 식이 중간에 멈추면 못 읽은
+  // trigger는 -1이다.
   //
   // ((a + b) * c) - (d + e)에서 a~e가 leafIndex 20~24를 읽는 인스턴스
-  //   varNumberToLeafIndex [20, 21, 22, 23, 24]
+  //   triggerNumberToLeafIndex [20, 21, 22, 23, 24]
   // 부모가 d와 e에 같은 칸 23을 넘긴 인스턴스
-  //   varNumberToLeafIndex [20, 21, 22, 23, 23]
+  //   triggerNumberToLeafIndex [20, 21, 22, 23, 23]
   //
-  // leaf 기준(leaf마다 읽는 변수 목록)이 아니라 변수 기준이라, 길이가 식 정의로 정해져 처음부터 맞게
+  // leaf 기준(leaf마다 읽는 trigger 목록)이 아니라 trigger 기준이라, 길이가 식 정의로 정해져 처음부터 맞게
   // 잡는다. 빈 배열에 push로 채우면 V8이 늘어날 몫까지 잡아 1만 행에서 쓰지 않는 용량이 크게 남는다.
   evalExpr = (
     expr: Uint8Array,
     pairs: TScope,
     table: TExprSkipTable,
-    cache: unknown[],
+    cache: unknown[] | null,
     inputValues: readonly unknown[],
-  ): { value: unknown; varNumberToLeafIndex: number[] } => {
+    triggerNumberToLeafIndex: number[],
+  ): unknown => {
     const reads: number[] = [];
     const value = this.runExpr(expr, pairs, table, cache, SKIP_NOTHING, reads, inputValues);
-    const varNumberToLeafIndex: number[] = new Array(table.varNumberToInstrPoses.length).fill(-1);
     for (let i = 0; i < reads.length; i += 2) {
-      varNumberToLeafIndex[table.instrPosToVarNumber[reads[i + 1]]] = reads[i];
+      triggerNumberToLeafIndex[table.instrPosToTriggerNumber[reads[i + 1]]] = reads[i];
     }
-    return { value, varNumberToLeafIndex };
+    return value;
   };
 
-  // 식을 다시 센다. skipPastOps에 적힌 부분식은 계산하지 않고 cache의 지난번 값을 쓴다. reads가 있으면 실제로
+  // 식을 다시 평가한다. skipPastOps에 적힌 부분식은 계산하지 않고 cache의 지난번 값을 쓴다. reads가 있으면 실제로
   // 실행한 읽기 명령의 leafIndex와 위치를 이어 붙인다(runExpr). 건너뛴 부분식 안의 명령은 넣지 않는다.
   reevalExpr = (
     expr: Uint8Array,
@@ -152,18 +152,18 @@ export class ExprEvaluator {
     inputValues: readonly unknown[],
   ): unknown => this.runExpr(expr, pairs, table, cache, skipPastOps, reads, inputValues);
 
-  // 식을 후위 표기로 센다(BYTECODE.md #4 <EXPR>). evalExpr와 reevalExpr가 함께 쓰는 본체다.
+  // 식을 후위 표기로 평가한다(BYTECODE.md #4 <EXPR>). evalExpr와 reevalExpr가 함께 쓰는 본체다.
   //
   // 타입은 컴파일타임에 검사가 끝나(compiler/src/expr_type.rs) 여기서 안 본다.
   //
   //   - 잎 명령 위치 at에 skipPastOps[at]이 있으면, 그 연산까지를 계산하지 않고 cache에 든 그 연산의
   //     지난번 값을 올린 뒤 그 연산 다음 명령으로 간다.
   //   - 연산 결과는 cache[table.opInstrPosToCacheIndex[연산 위치]]에 써 둔다. 다음에 건너뛸 때 이 값을 쓴다.
-  //     표가 없는 식(변수가 32개를 넘는 식)은 cache도 없어(null) 쓰지 않는다.
+  //     cache가 없는 식(cache가 null)은 쓰지 않는다.
   //   - reads가 있으면 store 칸을 읽을 때마다 leafIndex와 읽은 명령의 위치를 이어 붙인다. a + b에서
-  //     a, b가 칸 20, 21이면 [20, 0, 21, 3]. 식 층이 읽은 leaf를 구독하고, 다시 센 뒤 읽은 leaf가 바뀌었으면
-  //     구독을 옮기는 데 쓴다.
-  //   - inputValues[i]는 식의 inputs[i]번 입력 식의 값이다. 식 층이 세기 전에 모아 넘기고, LOAD_INPUT i가
+  //     a, b가 칸 20, 21이면 [20, 0, 21, 3]. 그래프가 읽은 leaf로 leaf 간선을 걸고, 다시 평가한 뒤 읽은 leaf가
+  //     바뀌었으면 leaf 간선을 옮기는 데 쓴다(rereadLeaves).
+  //   - inputValues[i]는 식의 inputs[i]번 입력 식의 값이다. 식 층이 평가하기 전에 모아 넘기고, LOAD_INPUT i가
   //     그 값을 올린다. store 칸을 읽지 않아 reads에 넣지 않는다.
   runExpr = (
     expr: Uint8Array,
@@ -240,11 +240,17 @@ export class ExprEvaluator {
         case EXPR_NEG:
           result = -(exprStack[--sp] as number);
           break;
-        // 인덱스 접근 - 값 대신 leafIndex를 올린다. 요소 위치는 인덱스를 세어 봐야 정해진다.
+        // 인덱스 접근 - 값 대신 leafIndex를 올린다. 요소 위치는 인덱스를 평가해 봐야 정해진다.
         // 요소가 없는 인덱스(범위 밖, 음수, 정수 아님)는 에러다 - 범위는 핸들러 로직이 지킨다.
+        //
+        // 구독은 배열의 길이 칸(sizeLeafIndex)에 건다. 요소가 빠지거나 더해지면 같은 인덱스가 다른 요소를
+        // 가리키게 되는데, 배열 칸의 값(arrayInfoIndex)은 그대로라 길이 칸이 바뀌는 것으로 안다. 아직 없으면
+        // LOAD_ARRAY_LENGTH처럼 여기서 확보한다.
         case EXPR_ELEM_AT: {
           const i = exprStack[--sp] as number;
           const info = this.arrayPool.entries[exprStack[--sp] as number];
+          info.sizeLeafIndex ??= this.store.alloc([info.elemStartLeafIndices.length]);
+          reads?.push(info.sizeLeafIndex, at);
           const start = info.elemStartLeafIndices[i];
           if (start === undefined) {
             throw new RangeError(`index ${i} out of range (length ${info.elemStartLeafIndices.length})`);

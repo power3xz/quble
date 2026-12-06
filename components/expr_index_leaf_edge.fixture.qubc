@@ -1,4 +1,4 @@
-component ExprIndexUnsubscribe {
+component ExprIndexLeafEdge {
   props {
     rows: { title: string }[],
     cursor: number,

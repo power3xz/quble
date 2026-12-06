@@ -70,7 +70,7 @@ test("배열 길이가 계산된다", () => {
   assert.ok(!shown(one.host).includes("arrlen"), "요소가 하나면 거짓");
 });
 
-// ── 반응 - 식이 읽는 칸이 바뀌면 다시 센다 ────────────────────────────
+// ── 반응 - 식이 읽는 칸이 바뀌면 다시 평가한다 ────────────────────────────
 test("식이 읽는 칸을 set하면 가지가 바뀐다", () => {
   const { host, set } = instantiate(BASE);
   assert.deepEqual(shown(host), ["not-gt", "eq"]);
@@ -83,7 +83,7 @@ test("식이 읽는 칸을 set하면 가지가 바뀐다", () => {
   assert.deepEqual(shown(host), ["not-gt", "eq"], "되돌리면 원래대로");
 });
 
-test("식이 여러 칸을 읽으면 어느 쪽이 바뀌어도 다시 센다", () => {
+test("식이 여러 칸을 읽으면 어느 쪽이 바뀌어도 다시 평가한다", () => {
   const { host, set } = instantiate({ ...BASE, count: 1, limit: 1 });
   assert.ok(shown(host).includes("eq"), "1 == 1");
 
@@ -101,7 +101,7 @@ test("식이 읽는 칸 둘이 한 batch에서 함께 바뀌면 중간 값으로
   const observer = new (host.ownerDocument.defaultView as unknown as typeof globalThis).MutationObserver(() => {});
   observer.observe(host, { subtree: true, childList: true });
 
-  // count만 5가 된 중간 상태는 5 == 0 거짓이라 가지가 꺼졌다 켜진다. 식이 한 번만 세어지면 true 그대로다.
+  // count만 5가 된 중간 상태는 5 == 0 거짓이라 가지가 꺼졌다 켜진다. 식을 한 번만 평가하면 true 그대로다.
   inst.store.batch(() => {
     inst.store.set(LEAF.count, 5);
     inst.store.set(LEAF.limit, 5);

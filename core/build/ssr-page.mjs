@@ -4,9 +4,9 @@
 //
 // mode
 //   resume  SSR HTML + leaf store 펴진 데이터(HTML에 JSON으로 실음) + resume. data를 따로 받지 않는다
-//   data    SSR HTML + resume, data.json을 받아 plantRoot로 시작 - 펴진 데이터와 견주는 용도
+//   data    SSR HTML + resume, data.json을 받아 plantRoot로 시작 - 펴진 데이터와 비교하는 용도
 //   nojs    SSR HTML만(스크립트 없음)
-//   csr     SSR HTML 없이 클라이언트가 처음부터 그린다 - resume과 견주는 용도
+//   csr     SSR HTML 없이 클라이언트가 처음부터 그린다 - resume과 비교하는 용도
 // showStatus  오른쪽 아래에 resume한 결과를 알리는 줄을 둔다(개발자 확인용).
 // assetsUrl   자산(런타임 번들, qubb, manifest, data.json, 리소스 CSS)이 있는 주소. 없으면 이 페이지 기준
 //             상대 경로(`./`)다. 자산을 다른 출처(CDN)에 올릴 때 준다.

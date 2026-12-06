@@ -1,4 +1,4 @@
-// canvas 렌더 실험의 장면 트리. 런타임(runtime.ts, region.ts)이 쓰는 DOM API만 흉내 낸다. 런타임은 전역
+// canvas 렌더 실험의 장면 트리. 런타임(runtime.ts, block.ts)이 쓰는 DOM API만 흉내 낸다. 런타임은 전역
 // document로 노드를 만들고 붙이므로, document 자리에 SDocument를 넣으면 런타임을 고치지 않고 이 트리를
 // 짓고 갱신한다. 렌더러는 이 트리를 레이아웃해 canvas에 그린다.
 //
@@ -327,7 +327,7 @@ const VOID_ELEMENTS = new Set([
   "wbr",
 ]);
 
-// DOM의 innerHTML과 같은 형식으로 자식들을 직렬화한다. 비교 테스트가 jsdom 결과와 견줄 때 쓴다.
+// DOM의 innerHTML과 같은 형식으로 자식들을 직렬화한다. 비교 테스트가 jsdom 결과와 비교할 때 사용한다.
 export const toHTML = (node: SNode): string => {
   let s = "";
   for (let c = node.firstChild; c !== null; c = c.nextSibling) {

@@ -1,9 +1,9 @@
-// 삼항 - 처음 그릴 때 정적 그래프(exprInputs)를 따라 식 인스턴스를 만든다. 삼항은 cond를 센 뒤 고른 갈래만 만들고,
+// 삼항 - 처음 그릴 때 정적 그래프(exprInputs)를 따라 식 인스턴스를 만든다. 삼항은 cond를 평가한 뒤 고른 갈래만 만들고,
 // 계산 식은 입력 식의 인스턴스를 공유하거나 만들어 그 값을 읽는다. 입력 인스턴스는 그 scope(입력 식의 level 깊이)에서
 // 공유하고, 읽는 식 인스턴스가 모두 반납되면 함께 반납된다.
 //
 // 입력이 바뀌면 그 입력을 읽는 식 인스턴스에서 활성 간선(cond와 고른 갈래)을 따라 위로 표시하고, DOM에 직접 쓰이는
-// 인스턴스부터 다시 센다. 고르지 않은 갈래는 세지 않는다.
+// 인스턴스부터 다시 평가한다. 고르지 않은 갈래는 평가하지 않는다.
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -66,8 +66,8 @@ test("같은 scope의 두 계산 식이 입력 삼항의 인스턴스 하나를 
   assert.equal(liveExprInstances(), 3); // 삼항 하나, 계산 식 둘
 });
 
-test("고르지 않은 갈래는 인스턴스를 만들지 않아 세지 않는다", () => {
-  // 참 갈래 rows[cursor].x는 cursor 5가 범위 밖이라 세면 RangeError다.
+test("고르지 않은 갈래는 인스턴스를 만들지 않아 평가하지 않는다", () => {
+  // 참 갈래 rows[cursor].x는 cursor 5가 범위 밖이라 평가하면 RangeError다.
   const { textsOf, liveExprInstances } = render("ternary_lazy", { ok: false, cursor: 5, rows: [{ x: 1 }] });
   assert.deepEqual(textsOf("v"), ["0"]);
   assert.equal(liveExprInstances(), 1); // 삼항 하나
@@ -144,7 +144,7 @@ test("삼항을 입력으로 받는 계산 식의 배열 인덱스가 바뀌면 
   assert.deepEqual(textsOf("v"), ["15"]);
 });
 
-test("입력 삼항의 값이 바뀌면 그 값을 읽는 계산 식이 모두 다시 센다", () => {
+test("입력 삼항의 값이 바뀌면 그 값을 읽는 계산 식이 모두 다시 평가한다", () => {
   const { textsOf, apply } = render("ternary_shared", { ok: true, price: 5, base: 9 });
   apply((ctx) => ctx.set(ctx.props.price, 3));
   assert.deepEqual(textsOf("a"), ["6"]); // 9 - 3
@@ -162,8 +162,8 @@ test("처음 고르는 식 갈래는 그때 인스턴스를 만든다", () => {
   assert.equal(liveExprInstances(), 3); // 삼항 하나, 참 갈래 rows[cursor].x의 주소 식과 값 읽기 식
 });
 
-test("처음 고른 식 갈래가 throw하면 그 인스턴스를 반납해, 다시 고를 때 새로 센다", () => {
-  // 참 갈래 rows[cursor].x는 cursor 5가 범위 밖이라 처음 셀 때 RangeError다.
+test("처음 고른 식 갈래가 throw하면 그 인스턴스를 반납해, 다시 고를 때 새로 평가한다", () => {
+  // 참 갈래 rows[cursor].x는 cursor 5가 범위 밖이라 처음 평가할 때 RangeError다.
   const { textsOf, liveExprInstances, apply, applyThrowing } = render("ternary_lazy", {
     ok: false,
     cursor: 5,
@@ -178,7 +178,7 @@ test("처음 고른 식 갈래가 throw하면 그 인스턴스를 반납해, 다
 });
 
 test("입력을 연결하던 중 throw하면 이미 연결한 입력 인스턴스도 반납한다", () => {
-  // 바깥 삼항이 안쪽 삼항을 처음 셀 때 cond n > 0을 연결한 뒤 갈래 rows[cursor].x에서 RangeError다.
+  // 바깥 삼항이 안쪽 삼항을 처음 평가할 때 cond n > 0을 연결한 뒤 갈래 rows[cursor].x에서 RangeError다.
   const { textsOf, liveExprInstances, apply, applyThrowing } = render("ternary_link_throw", {
     a: false,
     n: 1,
@@ -194,8 +194,8 @@ test("입력을 연결하던 중 throw하면 이미 연결한 입력 인스턴�
   assert.equal(liveExprInstances(), 5); // 바깥 삼항, 안쪽 삼항, n > 0, rows[cursor].x의 주소 식과 값 읽기 식
 });
 
-test("cond가 떠나는 갈래를 고르지 않게 바뀌면 그 갈래를 세지 않는다", () => {
-  // 한 flush에서 ok와 cursor가 함께 바뀐다. 참 갈래 rows[cursor].x를 세면 cursor 5가 범위 밖이라 RangeError다.
+test("cond가 떠나는 갈래를 고르지 않게 바뀌면 그 갈래를 평가하지 않는다", () => {
+  // 한 flush에서 ok와 cursor가 함께 바뀐다. 참 갈래 rows[cursor].x를 평가하면 cursor 5가 범위 밖이라 RangeError다.
   const { textsOf, apply } = render("ternary_lazy", { ok: true, cursor: 0, rows: [{ x: 1 }] });
   apply((ctx) => {
     ctx.set(ctx.props.ok, false);
@@ -228,7 +228,7 @@ test("@if 조건의 삼항은 고른 갈래의 식으로 본문을 붙이고 뗀
   assert.deepEqual(textsOf("v"), ["shown"], "b > 0을 고른다");
 });
 
-test("@if 본문의 삼항은 떼어진 동안 바뀐 입력을 다시 붙을 때 센다", () => {
+test("@if 본문의 삼항은 떼어진 동안 바뀐 입력을 다시 붙을 때 평가한다", () => {
   const { textsOf, apply } = render("ternary_in_if", { show: true, ok: true, price: 5 });
   assert.deepEqual(textsOf("v"), ["10"]);
   apply((ctx) => ctx.set(ctx.props.show, false));
@@ -244,10 +244,10 @@ test("@if 본문의 삼항은 떼어진 동안 바뀐 입력을 다시 붙을 �
   assert.deepEqual(textsOf("v"), ["14"], "쉬던 갈래를 다시 고른다");
 });
 
-test("중첩 삼항은 바깥 cond가 고른 쪽만 세어, 떠나는 안쪽 삼항을 세지 않는다", () => {
+test("중첩 삼항은 바깥 cond가 고른 쪽만 평가해, 떠나는 안쪽 삼항을 평가하지 않는다", () => {
   const { textsOf, apply } = render("ternary_nested", { a: true, b: true, cursor: 0, rows: [{ x: 3 }] });
   assert.deepEqual(textsOf("v"), ["6"]);
-  // 한 flush에서 a와 cursor가 함께 바뀐다. 안쪽 삼항의 rows[cursor].x를 세면 cursor 5가 범위 밖이라 RangeError다.
+  // 한 flush에서 a와 cursor가 함께 바뀐다. 안쪽 삼항의 rows[cursor].x를 평가하면 cursor 5가 범위 밖이라 RangeError다.
   apply((ctx) => {
     ctx.set(ctx.props.a, false);
     ctx.set(ctx.props.cursor, 5);
@@ -263,7 +263,7 @@ test("중첩 삼항은 바깥 cond가 고른 쪽만 세어, 떠나는 안쪽 삼
   assert.deepEqual(textsOf("v"), ["6"]);
 });
 
-test("@for 안 삼항이 함께 쓰는 level 0 갈래가 바뀌면 모든 행이 다시 센다", () => {
+test("@for 안 삼항이 함께 쓰는 level 0 갈래가 바뀌면 모든 행이 다시 평가한다", () => {
   const { textsOf, apply } = render("ternary_in_for", { ok: true, price: 5, rows: [{ x: 1 }, { x: 2 }] });
   apply((ctx) => ctx.set(ctx.props.price, 6));
   assert.deepEqual(textsOf("v"), ["12", "12"]);

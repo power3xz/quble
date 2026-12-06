@@ -1,7 +1,7 @@
 // payload/context 값 자리의 삼항 - `PICK({ pick: open ? n : 0 })`, `RestArea { rest: n - (open ? n : 0) }`.
 //
 // 삼항은 식 바이트가 없는(len 0) 그래프 노드이고, 삼항을 입력으로 받는 계산 식은 LoadInput으로 그 값을 읽는다.
-// 발화할 때 식 인스턴스 없이 정적 그래프를 따라 한 번 센다(evaluateOnce). 두 경우를 이벤트와 컨텍스트로 나눠
+// 발화할 때 식 인스턴스 없이 정적 그래프를 따라 한 번 평가한다(evaluateOnce). 두 경우를 이벤트와 컨텍스트로 나눠
 // 한쪽의 에러가 다른 쪽을 가리지 않게 한다.
 
 import assert from "node:assert/strict";
@@ -55,8 +55,8 @@ test("삼항을 입력으로 받는 계산 식을 발화 때 평가해 넘긴다
   assert.equal(received?.context.RestArea.rest, 5);
 });
 
-test("payload 삼항은 고르지 않은 갈래를 세지 않는다", () => {
-  // 참 갈래 rows[cursor].x는 cursor 5가 범위 밖이라 세면 RangeError다.
+test("payload 삼항은 고르지 않은 갈래를 평가하지 않는다", () => {
+  // 참 갈래 rows[cursor].x는 cursor 5가 범위 밖이라 평가하면 RangeError다.
   const received = click(lazyQubb, { open: false, cursor: 5, rows: [{ x: 1 }] }, "pick", "PICK");
   assert.equal(listenerError, null);
   assert.equal(received?.data.x, 0);

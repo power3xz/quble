@@ -1,5 +1,5 @@
-// 본문이 떨어지는 flush에서 떠나는 본문의 식은 평가하지 않는다(ISSUES.md "본문이 떨어지는 flush에서 떠나는 본문의
-// 식을 한 번 센다").
+// 본문이 떨어지는 flush에서 떠나는 본문의 식은 평가하지 않는다(ISSUES.md "본문이 떨어지는 flush에서 떠나는 본문(`@if`
+// 본문, 개수 `@for`의 행)의 식을 한 번 셌다").
 //
 // 가지가 식 인스턴스를 실을 때 vm이 그 가지를 고르는 식 인스턴스에서 간선을 건다. `@if`의 then 가지는 조건 식
 // 인스턴스에서 label then, 개수 `@for`의 행 k는 행 수를 읽는 식 인스턴스에서 label k다. flush의 pull은 시작점의
@@ -10,6 +10,7 @@ import assert from "node:assert/strict";
 import { before, test } from "node:test";
 import { resume } from "./resume-entry.ts";
 import { compile, type THandlers } from "./runtime.ts";
+import { EDGE_GROUP } from "./runtime-graph.ts";
 import { buildFixture } from "./test-helpers/build.ts";
 import { mount } from "./test-helpers/dom.ts";
 import { renderSsr } from "./test-helpers/ssr.ts";
@@ -108,16 +109,12 @@ test("root와 `@if (c)`가 함께 가진 식은 c가 false가 되는 flush에서
 
 test("개수 `@for`의 행이 줄면 떠난 행의 식 인스턴스로 가는 간선이 지워진다", () => {
   const { inst, shrink } = instantiate({ i: 0 });
-  // 행 k의 간선은 label이 k(0 이상)다. 행 셋이 식 인스턴스를 하나씩 가진다.
+  // 행 k의 간선은 label이 k인 group 간선이다. 행 셋이 식 인스턴스를 하나씩 가진다.
   const rowEdges = () => {
-    const { exprGraph, exprInstances } = inst;
+    const { runtimeGraph, exprInstances } = inst;
     let count = 0;
     for (let node = 0; node < exprInstances.entries.length; node++) {
-      for (const edge of exprGraph.incomingEdgesOfNode(node) ?? []) {
-        if (exprGraph.labelOfEdge(edge) >= 0) {
-          count++;
-        }
-      }
+      count += (runtimeGraph.incomingOf(node, EDGE_GROUP)?.length ?? 0) / 2;
     }
     return count;
   };

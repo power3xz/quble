@@ -20,8 +20,8 @@ before(() => {
 const serverHtml = () => readFileSync(join(DIST, "server", "pages", "index.html"), "utf8");
 
 test("서버가 낸 HTML에 SSR 카운터 둘의 내용이 들어 있다", () => {
-  assert.match(serverHtml(), /<!--qb:region#0--><div><button>React<\/button><p>1<\/p><\/div>/);
-  assert.match(serverHtml(), /<!--qb:region#0--><div><button>update<\/button><p>1<\/p><\/div>/);
+  assert.match(serverHtml(), /<!--qb:block#0--><div><button>React<\/button><p>1<\/p><\/div>/);
+  assert.match(serverHtml(), /<!--qb:block#0--><div><button>update<\/button><p>1<\/p><\/div>/);
 });
 
 test("ssr: false인 카운터는 서버 HTML에 없다", () => {

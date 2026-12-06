@@ -1,4 +1,4 @@
-// destroy - 인스턴스 해체: 붙은 DOM/구독을 region 재귀로 떼고(detach), 루트 anchor와 document
+// destroy - 인스턴스 해체: 붙은 DOM/구독을 블록 재귀로 떼고(detach), 루트 anchor와 document
 // 위임 리스너를 제거한다. 리스너 클로저가 인터프리터(store/pool)를 잡아 살려두므로, destroy 없인
 // 인스턴스가 GC되지 않는다. 해제 후 클릭은 핸들러를 부르지 않고, 다른 인스턴스는 무손상(격리).
 
@@ -31,21 +31,16 @@ test("destroy 후 클릭은 핸들러를 부르지 않는다(위임 리스너 �
   assert.equal(fired(), 1, "destroy 후엔 발화 없음");
 });
 
-test("destroy 후 인스턴스는 떼어진 노드와 region/branch/배열 풀을 붙들지 않는다", () => {
+test("destroy 후 인스턴스는 떼어진 노드와 블록/배열 풀을 붙들지 않는다", () => {
   const { inst } = instantiate();
   assert.notEqual(inst.nodes.length, 0, "destroy 전엔 루트 노드가 있다");
-  assert.notEqual(inst.regionPool.entries.length, 0, "destroy 전엔 region이 있다");
-  assert.notEqual(inst.branchPool.entries.length, 0, "destroy 전엔 branch가 있다");
+  assert.notEqual(inst.blockPool.entries.length, 0, "destroy 전엔 블록이 있다");
   assert.notEqual(inst.store.get(0), undefined, "destroy 전엔 store에 값이 있다");
   inst.destroy();
-  assert.equal(inst.store.get(0), undefined, "destroy 후 store는 값을 붙들지 않는다");
   assert.equal(inst.nodes.length, 0);
-  assert.equal(inst.regionPool.entries.length, 0);
-  assert.equal(inst.regionPool.free.length, 0);
-  assert.equal(inst.branchPool.entries.length, 0);
-  assert.equal(inst.branchPool.free.length, 0);
-  assert.equal(inst.arrayPool.entries.length, 0);
-  assert.equal(inst.arrayPool.free.length, 0);
+  assert.equal(inst.store, null, "destroy 후 인스턴스는 store를 놓는다");
+  assert.equal(inst.blockPool, null);
+  assert.equal(inst.arrayPool, null);
 });
 
 test("destroy를 두 번 불러도 예외를 throw하지 않는다", () => {

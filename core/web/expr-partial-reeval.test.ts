@@ -2,12 +2,12 @@
 // 지난번 값을 쓴다(expr-skip-table.ts).
 //
 // 확인할 것은 셋이다.
-//   - 값: 어느 칸이 바뀌든 결과가 처음부터 센 것과 같다.
+//   - 값: 어느 칸이 바뀌든 결과가 처음부터 평가한 것과 같다.
 //   - 건너뛰기: 바뀐 칸을 품지 않은 부분식의 칸은 다시 읽지 않는다. 인스턴스가 내놓는 store는
 //     런타임이 쓰는 store와 같은 객체라, get을 감싸 어느 칸을 읽었는지 기록해 본다.
 //   - 부모가 같은 칸을 두 prop으로 넘겨 식의 두 변수가 같은 칸을 가리켜도 값이 맞다.
-//   - 구독: 식 하나가 칸을 여럿 읽어도 구독 함수는 하나다. 다시 센 값이 지난번과 같으면 DOM에 안
-//     쓴다. 식이 든 가지가 꺼진 동안 칸이 바뀌어도 다시 켜면 맞게 센다.
+//   - 구독: 식 하나가 칸을 여럿 읽어도 구독 함수는 하나다. 다시 평가한 값이 지난번과 같으면 DOM에
+//     안 쓴다. 식이 든 가지가 꺼진 동안 칸이 바뀌어도 다시 켜면 맞게 평가한다.
 
 import assert from "node:assert/strict";
 import { before, test } from "node:test";
@@ -79,7 +79,7 @@ const instantiate = () => {
   };
 };
 
-test("(a + b) * (c - d)가 어느 칸이 바뀌어도 맞게 센다", () => {
+test("(a + b) * (c - d)가 어느 칸이 바뀌어도 맞게 평가한다", () => {
   const { textOf, set } = instantiate();
   assert.equal(textOf("arith"), "6", "(1 + 2) * (5 - 3)");
   set(C, 7);
@@ -109,7 +109,7 @@ test("a가 바뀌면 c - d를 건너뛰어 c, d를 읽지 않는다", () => {
   );
 });
 
-test("인덱스 접근 식도 어느 칸이 바뀌어도 맞게 센다", () => {
+test("인덱스 접근 식도 어느 칸이 바뀌어도 맞게 평가한다", () => {
   const { textOf, set } = instantiate();
   assert.equal(textOf("index"), "110", "rows[0].score + x");
   set(X, 1);
@@ -138,7 +138,7 @@ test("요소 칸이 바뀌면 그 칸의 leafIndex를 다시 찾지 않아 rows,
   void ROWS;
 });
 
-test("두 변수가 같은 칸을 가리켜도 그 칸이 바뀌면 맞게 센다", () => {
+test("두 변수가 같은 칸을 가리켜도 그 칸이 바뀌면 맞게 평가한다", () => {
   const { textOf, set } = instantiate();
   // 자식의 p, q가 모두 부모의 shared 칸을 가리킨다.
   assert.equal(textOf("pair"), "8", "2 + 2 * 3");
@@ -152,16 +152,19 @@ test("식 하나가 칸을 여럿 읽어도 식 인스턴스와 구독 함수는
   const { inst } = instantiate();
   // (a + b) * (c - d)는 식 인스턴스 하나이고, a~d 네 칸을 그 인스턴스의 함수 하나로 구독한다. 칸마다 함수를 따로
   // 만들면 1만 행에서 함수가 수만 개 늘어 메모리가 CPU 캐시를 넘친다.
-  const instances = inst.exprInstances.entries.filter((e: { readLeaves: number[] }) => e.readLeaves.includes(A));
+  const graph = inst.runtimeGraph;
+  const instances = inst.exprInstances.entries
+    .map((_, exprInstanceIndex) => exprInstanceIndex)
+    .filter((exprInstanceIndex) => graph.leafEdgesOf(exprInstanceIndex)?.includes(A));
   assert.equal(instances.length, 1, "a를 읽는 식 인스턴스는 하나다");
   assert.deepEqual(
-    [A, B, C, D].filter((leafIndex) => instances[0].readLeaves.includes(leafIndex)),
+    [A, B, C, D].filter((leafIndex) => graph.leafEdgesOf(instances[0])?.includes(leafIndex)),
     [A, B, C, D],
     "그 인스턴스가 a~d를 모두 읽는다",
   );
 });
 
-test("다시 센 값이 지난번과 같으면 DOM에 쓰지 않는다", () => {
+test("다시 평가한 값이 지난번과 같으면 DOM에 쓰지 않는다", () => {
   const { host, set, textOf } = instantiate();
   const flag = host.querySelector(".flag") as HTMLElement;
   const observer = new (host.ownerDocument.defaultView as unknown as typeof globalThis).MutationObserver(() => {});
@@ -174,20 +177,20 @@ test("다시 센 값이 지난번과 같으면 DOM에 쓰지 않는다", () => {
   observer.disconnect();
 });
 
-test("식이 든 가지가 꺼진 동안 칸 둘이 바뀌어도 다시 켜면 맞게 센다", () => {
+test("식이 든 가지가 꺼진 동안 칸 둘이 바뀌어도 다시 켜면 맞게 평가한다", () => {
   const { set, textOf } = instantiate();
   set(SHOW, true);
   assert.equal(textOf("shown"), "6", "(1 + 2) * (5 - 3)");
   set(SHOW, false);
   set(A, 4);
   set(C, 7);
-  // 다시 켤 때 구독한 칸마다 한 번씩 다시 센다. a가 바뀐 몫과 c가 바뀐 몫을 둘 다 반영해야 한다.
+  // 다시 켤 때 구독한 칸마다 한 번씩 다시 평가한다. a가 바뀐 몫과 c가 바뀐 몫을 둘 다 반영해야 한다.
   set(SHOW, true);
   assert.equal(textOf("shown"), "24", "(4 + 2) * (7 - 3)");
 });
 
-// 한 batch에서 서로 다른 부분식의 칸이 함께 바뀌면 flush의 첫 통지가 바뀐 칸 전체로 한 번에 다시 센다.
-// 칸마다 따로 세면 첫 통지에서 새 a와 cache의 옛 c가 섞인 중간 값이 DOM에 쓰인다.
+// 한 batch에서 서로 다른 부분식의 칸이 함께 바뀌면 flush의 첫 통지가 바뀐 칸 전체로 한 번에 다시 평가한다.
+// 칸마다 따로 평가하면 첫 통지에서 새 a와 cache의 옛 c가 섞인 중간 값이 DOM에 쓰인다.
 
 // cls 요소 아래에 DOM 쓰기가 몇 번 일어났는지 센다. takeRecords는 동기라 batch 직후 바로 읽는다.
 const observeWrites = (host: HTMLElement, cls: string) => {
@@ -224,18 +227,18 @@ test("batch에서 cursor와 x가 함께 바뀌면 최종 값 하나만 쓰고 �
   assert.equal(textOf("index"), "250", "옛 요소의 score는 더는 읽지 않는다");
 });
 
-// flush는 push(바뀐 leaf를 읽는 인스턴스마다 바뀐 변수 자리를 pendingVarMask에 누적)를 모두 끝낸 뒤 pull(표시된
-// 인스턴스를 그 마스크로 센 뒤 마스크를 0으로 지움)을 한다. 마스크가 남으면 다음 flush가 이번에 바뀌지 않은 변수까지
-// 바뀐 것으로 보고 센다. 마스크가 켜지는지는 위의 부분 재평가 테스트가 본다 - 켜지지 않으면 식을 세지 않아 값이
+// flush는 표시(바뀐 leaf를 읽는 인스턴스마다 바뀐 leaf 자리 비트를 그래프에 누적)를 모두 끝낸 뒤 평가(표시된
+// 인스턴스를 그 비트로 평가한 뒤 비트를 0으로 지움)를 한다. 비트가 남으면 다음 flush가 이번에 바뀌지 않은 trigger까지
+// 바뀐 것으로 보고 평가한다. 비트가 켜지는지는 위의 부분 재평가 테스트가 본다 - 켜지지 않으면 식을 평가하지 않아 값이
 // 틀린다.
 //
 // 식 인스턴스는 arith, index의 주소 식과 값 읽기 식과 감싼 식, pair(자식 컴포넌트), flag, 그리고 @if (show)의 조건
 // 일곱이다. @if (show)는 본문에 식이 있어 조건이 show 하나를 읽는 식 인스턴스가 된다(BYTECODE.md #5.2). 본문은 켜진
 // 적이 없어 만들어지지 않았다.
-const pendingVarMasks = (inst: { exprInstances: { entries: Array<{ pendingVarMask: number }> } }) =>
-  inst.exprInstances.entries.map((entry) => entry.pendingVarMask);
+const changedLeafPositions = (inst: ReturnType<typeof instantiate>["inst"]) =>
+  inst.exprInstances.entries.map((_, exprInstanceIndex) => inst.runtimeGraph.changedLeafPositionsOf(exprInstanceIndex));
 
-test("flush가 끝나면 어느 인스턴스에도 바뀐 변수 표시가 남지 않는다", () => {
+test("flush가 끝나면 어느 인스턴스에도 바뀐 trigger 표시가 남지 않는다", () => {
   const { inst } = instantiate();
   inst.store.batch(() => {
     inst.store.set(A, 2);
@@ -245,19 +248,19 @@ test("flush가 끝나면 어느 인스턴스에도 바뀐 변수 표시가 남�
     inst.store.set(SHARED, 4);
     inst.store.set(BIG, 1);
   });
-  assert.deepEqual(pendingVarMasks(inst), [0, 0, 0, 0, 0, 0, 0]);
+  assert.deepEqual(changedLeafPositions(inst), [0, 0, 0, 0, 0, 0, 0]);
 });
 
-test("식이 throw한 flush 뒤에도 표시가 남지 않고 다음 flush에서 맞게 센다", () => {
+test("식이 throw한 flush 뒤에도 표시가 남지 않고 다음 flush에서 맞게 평가한다", () => {
   const { inst, set, textOf } = instantiate();
   // rows는 요소 둘이라 rows[5]가 RangeError를 throw한다.
   assert.throws(() => set(CURSOR, 5), RangeError);
-  assert.deepEqual(pendingVarMasks(inst), [0, 0, 0, 0, 0, 0, 0]);
+  assert.deepEqual(changedLeafPositions(inst), [0, 0, 0, 0, 0, 0, 0]);
   set(CURSOR, 1);
   assert.equal(textOf("index"), "120", "rows[1].score(20) + x(100)");
 });
 
-test("batch에서 읽는 칸 둘이 함께 바뀌어도 건너뛴 부분식 없이 한 번 센다", () => {
+test("batch에서 읽는 칸 둘이 함께 바뀌어도 건너뛴 부분식 없이 한 번 평가한다", () => {
   const { inst, host, readsDuring } = instantiate();
   const arith = observeWrites(host, "arith");
   const reads = readsDuring(() =>
@@ -266,6 +269,6 @@ test("batch에서 읽는 칸 둘이 함께 바뀌어도 건너뛴 부분식 없�
       inst.store.set(C, 10);
     }),
   );
-  assert.deepEqual(reads, [A, B, C, D], "식을 한 번 처음부터 센다");
+  assert.deepEqual(reads, [A, B, C, D], "식을 한 번 처음부터 평가한다");
   assert.equal(arith.writeCount(), 1);
 });

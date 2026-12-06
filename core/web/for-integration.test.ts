@@ -180,9 +180,9 @@ test("회차 제거 후 재추가한 회차의 이벤트/$값이 정상", () => 
   assert.deepEqual(picks, [0, 1, 2], "재추가된 회차도 각자 $0로 한 번씩만 발화(잔재 없음)");
 });
 
-// 회차 몸체가 @if(자식 region)를 품은 반응 @for - 늘린 회차의 자식 region도 붙고(초기 가지 렌더),
-// 그 뒤 flag를 바꾸면 모든 회차의 가지가 swap된다(자식 region 구독이 회차마다 살아 있어야 한다).
-test("반응 @for 몸체의 @if 자식 region이 회차 증가/swap에 정상", () => {
+// 회차 몸체가 @if(자식 @if 블록)를 품은 반응 @for - 늘린 회차의 자식 @if 블록도 붙고(초기 가지 렌더),
+// 그 뒤 flag를 바꾸면 모든 회차의 가지가 swap된다(자식 @if 블록 구독이 회차마다 살아 있어야 한다).
+test("반응 @for 몸체의 자식 @if 블록이 회차 증가/swap에 정상", () => {
   const { host, store } = instantiate("for_if_count", { n: 1, flag: true });
   assert.deepEqual(paras(host), ["on"], "초기 n=1, flag=true");
   store.set(0, 3); // n

@@ -242,24 +242,3 @@ cargo는 현재 디렉터리에서 위로 올라가며 `Cargo.toml`을 찾는데
 ## 메모리 저장할 때
 
 **스스로 저장하지 않는다.** 사용자가 저장하라고 할 때만 저장한다.
-
-## Project Status
-
-Past design-stage; implementation now lives in `core/`: a Rust compiler
-(`core/crates/compiler`, `core/crates/bytecode`) that emits qubb bytecode, and a JS
-runtime (`core/web/`) that decodes and renders it. DESIGN.md remains authoritative for
-intent - `core/` is the tool that validates the design, not the source of truth. The
-renderer (SSR) crate is parked (ISSUES.md).
-
-## What This Project Is
-
-A **frontend compile-to-bytecode language** for declaring UI components where the compiler
-statically analyzes the _composition context_ (where a component is used and under what
-alias) to auto-generate fully-qualified event identifiers.
-
-The core idea: a component declares abstract events without knowing its own name in the
-tree. Its concrete identity is fixed at the point of use. The compiler walks the
-composition tree and produces a **fullname** event id by accumulating alias/type-name path
-segments from the outside (use-site) inward. A handler catches that fullname. The
-motivation (vs. TypeScript types) is eliminating the manual path-accumulation boilerplate
-that explodes as the tree deepens (#1.4).

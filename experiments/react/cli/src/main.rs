@@ -36,7 +36,7 @@ fn main() -> ExitCode {
         return ExitCode::FAILURE;
     };
 
-    // 리소스 상대 경로의 기준. 정규화된 절대 경로여야 loader가 낸 리소스 경로와 견줄 수 있다.
+    // 리소스 상대 경로의 기준. 정규화된 절대 경로여야 loader가 낸 리소스 경로와 비교할 수 있다.
     let out_dir = match &out {
         Some(file) => {
             let dir = Path::new(file).parent().unwrap_or(Path::new("."));

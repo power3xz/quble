@@ -37,7 +37,7 @@ export type TSubscriber = (value: unknown, leafIndex: LeafIndex) => void;
 
 // 통지 전 단계. flush마다 바뀐 leaf 모음을 받아, 그 leaf로 만드는 파생 leaf를 write하고 값이 바뀐 파생 leaf를
 // 돌려준다(없으면 null). store는 바뀐 leaf를 통지한 뒤 돌려받은 파생 leaf를 통지한다. 단계 안에서 난 예외는
-// onError로 넘기고 나머지를 계속한다. 받은 Set은 고치거나 들고 있지 않는다. 표현식 층이 setDeriveStage로
+// onError로 넘기고 나머지를 계속한다. 받은 Set은 고치거나 들고 있지 않는다. VM이 setDeriveStage로
 // 등록한다 - store는 파생 leaf를 무엇이 어떻게 만드는지 모른다.
 //
 // 바뀐 leaf 모음에 파생 leaf를 더한 Set이 아니라 배열을 따로 돌려받는다 - 1000행의 식이 한 leaf를 읽으면 파생

@@ -1,7 +1,7 @@
 // 값 자리 식의 배열 인덱스 접근 - `${rows[cursor].title}`.
 //
 // 잎 하나로 접히는 참조(`${row.title}`)와 달리 어느 칸을 읽는지가 컴파일타임에 안 정해진다.
-// 인덱스를 세어 봐야 알므로 식이 `ElemAt`/`FieldAt`/`ReadLeaf`로 실행 중에 칸을 찾는다.
+// 인덱스를 평가해 봐야 알므로 식이 `ElemAt`/`FieldAt`/`ReadLeaf`로 실행 중에 칸을 찾는다.
 //
 // 확인할 것은 둘로 갈린다.
 //   - 요소 값이 바뀌는 경우 - 읽는 칸은 그대로고 그 칸의 값만 바뀐다. 기존 구독으로 닿는다.
@@ -112,7 +112,7 @@ test("한 식에 인덱스 접근이 둘이면 각각 값으로 읽는다", () =
   assert.equal(textOf("two"), "30", "rows[0].score + rows[1].score");
 });
 
-test("인덱스가 식이어도 세어서 읽는다", () => {
+test("인덱스가 식이어도 평가해서 읽는다", () => {
   const { textOf } = instantiate();
   assert.equal(textOf("shifted"), "B", "rows[0 + 1].title");
 });

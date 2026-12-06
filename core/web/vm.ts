@@ -6,10 +6,10 @@
 // Blueprint는 호출 시 def 코드를 훑어 DOM/구독을 만든다. (미리-파싱 방식도 시도했으나, 인스턴스화
 // 병목이 DOM API라 파싱 방식 차이는 측정 노이즈 수준 - 단순한 "호출 시 훑기"를 택했다.)
 //
-// Instance = { nodes, regionPool }. nodes는 루트 노드들(부착/추적용), regionPool는 이 인스턴스의 모든
-// Region(@if swap / @for 회차 경계). 구독은 가지(Branch)에 모이고 attach가 켤 때 건다 - 안 보이는
-// 가지는 구독 0이다(region 구조/동작은 region.ts). RENDER는 자식 def를 같은 interpret으로 인라인
-// 재진입해, 자식 if가 부모와 같은 regionPool/가지에 합류한다(별도 인스턴스 없음).
+// Instance = { nodes, blockPool }. nodes는 루트 노드들(부착/추적용), blockPool은 이 인스턴스의 모든
+// 블록(가지, @if, @for). 구독은 가지 블록에 모이고 attach가 켤 때 건다 - 안 보이는
+// 가지는 구독 0이다(블록 구조/동작은 block.ts). RENDER는 자식 def를 같은 interpret으로 인라인
+// 재진입해, 자식 if가 부모와 같은 blockPool/가지에 합류한다(별도 인스턴스 없음).
 //
 // 값 소비 경로 (REACTIVITY.md #1~#3):
 //   offset(컴포넌트 로컬) -> argumentSourcePairs 슬롯 [kind, ref] -> kind가 STORE면 ref가 leafIndex라
@@ -24,6 +24,24 @@ type TIndexSymbol = `$${TDigitString}`;
 
 import { appendArrayInfo, freeArrayInfo, type TArrayInfo } from "./array-info.ts";
 import {
+  activateIf,
+  addScopeUidToBranch,
+  appendForBlock,
+  appendIfBlock,
+  appendIterationBlock,
+  attachGrownIterations,
+  childAt,
+  childCountOf,
+  detachBlock,
+  ELSE_INDEX,
+  NO_EDGE_START,
+  NO_PARENT_BLOCK_NODE,
+  removeBranchAt,
+  type TBlock,
+  THEN_INDEX,
+  truncateFor,
+} from "./block.ts";
+import {
   FV_CONST,
   FV_EXPR,
   FV_RAW,
@@ -37,8 +55,7 @@ import {
 } from "./decode.ts";
 import { ATTRS, DOM_EVENTS, setAttributeSafely } from "./dom-tables.ts";
 import { ExprEvaluator } from "./expr-eval.ts";
-import { LABEL_ELSE, LABEL_THEN } from "./expr-graph.ts";
-import { ExprInstancePool, NOT_SHARED } from "./expr-layer.ts";
+import { ExprInstancePool } from "./expr-layer.ts";
 import { exprLevelsOf } from "./expr-level.ts";
 import { createLeafStoreSubject, type LeafStoreSubject as TLeafStoreSubject } from "./leaf-store.ts";
 import {
@@ -52,22 +69,7 @@ import {
   slotPlaceholderContentEnd,
 } from "./opcodes.ts";
 import { Pool } from "./pool-allocator.ts";
-import {
-  activateIf,
-  addExprInstanceToBranch,
-  addScopeUidToBranch,
-  appendBranchOfForRegion,
-  appendForRegion,
-  appendIfRegion,
-  attachGrownIterations,
-  ELSE_INDEX,
-  NO_EDGE_START,
-  removeBranchAt,
-  type TBranch,
-  THEN_INDEX,
-  type TRegion,
-  truncateFor,
-} from "./region.ts";
+import { EDGE_OBSERVE, RuntimeGraph } from "./runtime-graph.ts";
 import { CONST, RAW, STORE, slotKind, slotRef, type TScope } from "./scope.ts";
 import { NO_PARENT_SCOPE_UID, type TScopeParentPool } from "./scope-uid.ts";
 import { type TUpdateMode, updateRoot } from "./update.ts";
@@ -128,7 +130,7 @@ export type TSlotPlaceholderContent = {
   pathPrefix: string;
   loopIndexBase: number;
   walkStacks: TWalkStacks;
-  branchIndex: number; // 구독이 쌓일 가지 = 콘텐츠를 쓴 부모 가지
+  branchBlockNode: number; // 구독이 쌓일 가지 = 콘텐츠를 쓴 부모 가지
 };
 
 // lazyBuild(@if 비활성 가지)에 넘길 스냅샷 - 가변 스택을 딥카피해 build 후 원본이 pop돼도
@@ -497,7 +499,7 @@ export type TInterpreter = {
     compId: number,
     startPc: number,
     endPc: number,
-    startBranchIndex: number,
+    startBranchBlockNode: number,
     pathPrefix: string,
     loopIndexBase: number,
     walkStacks: TWalkStacks,
@@ -540,8 +542,9 @@ export class VM {
   arrayPool: Pool<TArrayInfo>;
   evaluator: ExprEvaluator;
   exprInstancePool: ExprInstancePool;
-  regionPool: Pool<TRegion>;
-  branchPool: Pool<TBranch>;
+  // 런타임 그래프. 식 노드는 exprInstancePool의 식 인스턴스, 블록 노드는 blockPool의 블록이다(번호가 곧 자리 번호).
+  graph: RuntimeGraph;
+  blockPool: Pool<TBlock>;
   // 진입점 argumentSourcePairs(plantRoot의 rootFlat). store(루트부터의 절대 경로) 접근에 쓴다 -
   // 어느 핸들러든 같은 루트라 인스턴스 전역. props(발화 comp 상대)와 달리 store는 defs[0] 기준.
   rootScope: TScope;
@@ -598,8 +601,9 @@ export class VM {
       this.exprLevels,
       this.scopeParentPool,
     );
-    this.regionPool = new Pool();
-    this.branchPool = new Pool();
+    this.graph = new RuntimeGraph(this.exprInstancePool, this.store);
+    this.store.setDeriveStage(this.evaluateChangedLeafReaders);
+    this.blockPool = new Pool();
     this.rootScope = rootScope;
     this.interpreter = interpreter;
   }
@@ -611,7 +615,7 @@ export class VM {
     compId: number,
     startPc: number,
     endPc: number,
-    startBranchIndex: number,
+    startBranchBlockNode: number,
     pathPrefix: string,
     loopIndexBase: number,
     walkStacks: TWalkStacks,
@@ -623,7 +627,7 @@ export class VM {
       compId,
       startPc,
       endPc,
-      startBranchIndex,
+      startBranchBlockNode,
       pathPrefix,
       loopIndexBase,
       walkStacks,
@@ -631,63 +635,58 @@ export class VM {
     );
   };
 
-  // 루트도 region(균일성): swap 없는 단일 가지지만, anchor/branch.nodes를 자식과 똑같이 갖춰 attach가
+  // 루트도 @if 블록(균일성): swap 없는 단일 가지지만, anchor/branch.nodes를 자식과 똑같이 갖춰 attach가
   // 분기 없이 처리한다. 루트 then은 곧바로 build되므로 built로 둔다. anchor를 주지 않으면 새로 만든다.
-  openRootRegion = (anchor?: Comment): TRegion => {
-    const rootRegion = this.regionPool.entries[appendIfRegion(this.regionPool, this.branchPool, -1, anchor)];
-    this.branchPool.entries[rootRegion.branchIndices[THEN_INDEX]].built = true;
-    rootRegion.shownIndex = THEN_INDEX;
-    return rootRegion;
+  // 루트 @if 블록 노드를 돌려준다.
+  openRootBlock = (anchor?: Comment): number => {
+    const rootBlockNode = appendIfBlock(this.blockPool, this.graph, NO_PARENT_BLOCK_NODE, NO_EDGE_START, anchor);
+    this.blockOf(this.rootBranchBlockNodeOf(rootBlockNode)).built = true;
+    this.blockOf(rootBlockNode).shownIndex = THEN_INDEX;
+    return rootBlockNode;
   };
 
-  // 루트 def 전체를 루트 region의 then 가지로 해석한다. 루트는 경로 prefix가 비고 @for/@with 밖이다.
-  interpretRoot = (compId: number, rootRegion: TRegion): TBuiltNodes => {
+  // 루트 @if 블록의 then 가지 블록 노드. 루트 def 전체가 이 가지에 그려진다.
+  rootBranchBlockNodeOf = (rootBlockNode: number): number => childAt(this.graph, rootBlockNode, THEN_INDEX);
+
+  // 루트 def 전체를 루트 @if 블록의 then 가지로 해석한다. 루트는 경로 prefix가 비고 @for/@with 밖이다.
+  interpretRoot = (compId: number, rootBlockNode: number): TBuiltNodes => {
     const def = this.module.defs[compId];
-    return this.interpret(
-      this.rootScope,
-      compId,
-      def.codeOff,
-      def.codeOff + def.codeLen,
-      rootRegion.branchIndices[THEN_INDEX],
-      "",
-      0,
-      {
-        loopIndexStack: [],
-        scopeUidStack: [this.allocScopeUid(NO_PARENT_SCOPE_UID, rootRegion.branchIndices[THEN_INDEX])],
-        activeContexts: [],
-      },
-    );
+    const rootBranchBlockNode = this.rootBranchBlockNodeOf(rootBlockNode);
+    return this.interpret(this.rootScope, compId, def.codeOff, def.codeOff + def.codeLen, rootBranchBlockNode, "", 0, {
+      loopIndexStack: [],
+      scopeUidStack: [this.allocScopeUid(NO_PARENT_SCOPE_UID, rootBranchBlockNode)],
+      activeContexts: [],
+    });
   };
 
   // 첫 그리기를 마친 인스턴스를 호출자에게 내준다. store를 실어 호출측이 set(leafIndex, v)로 반응성을 건다.
   //
-  // destroy는 인스턴스를 해체한다 - 붙은 DOM/구독을 region 트리 재귀로 떼고(detach - 반응 갱신으로 나중에
-  // 붙은 노드까지 region이 안다), 루트 anchor와 document 위임 리스너를 제거해 인스턴스가 GC되게 한다.
+  // destroy는 인스턴스를 해체한다 - 붙은 DOM/구독을 블록 트리 재귀로 떼고(detach - 반응 갱신으로 나중에
+  // 붙은 노드까지 블록이 안다), 루트 anchor와 document 위임 리스너를 제거해 인스턴스가 GC되게 한다.
   //
   // snapshot은 타입과 위치를 받아 store의 그 자리 값을 mount 때 넘긴 rootValue와 같은 모양으로 다시 만든다
   // (핸들러 payload와 같은 조립). 인자를 생략하면 루트 props 전체다(snapshotOf).
   //
   // update는 루트 props를 이름으로 갱신한다(updateRoot). destroy가 이 클로저도 놓는다 - VM을 잡고 있다.
-  instanceOf = (rootRegion: TRegion, nodes: ChildNode[]) => {
-    const { module, store, exprInstancePool, scopeParentPool, regionPool, branchPool, arrayPool } = this;
-    // 해체한 뒤에는 루트 region을 놓는다 - destroy 클로저가 붙들고 있으면 루트 anchor가 남는다. 이미 해체했으면
-    // 풀이 비어 있어 detach가 예외를 throw하므로 두 번째 호출은 건너뛴다.
-    let root: TRegion | null = rootRegion;
+  instanceOf = (rootBlockNode: number, nodes: ChildNode[]) => {
+    const { module, store, exprInstancePool, graph, scopeParentPool, blockPool, arrayPool } = this;
+    // 이미 해체했으면 풀이 비어 있어 detach가 예외를 throw하므로 두 번째 호출은 건너뛴다.
+    let destroyed = false;
     const destroy = () => {
-      if (root === null) {
+      if (destroyed) {
         return;
       }
-      root.detach(store, regionPool, branchPool, root);
-      root.anchor.remove();
-      root = null;
+      detachBlock(store, graph, blockPool, rootBlockNode);
+      (blockPool.entries[rootBlockNode].anchor as Comment).remove();
+      destroyed = true;
       this.removeDelegates();
-      // 떼어진 노드, region/branch/배열 정보, store의 값, VM의 캐시를 인스턴스가 붙들지 않게 한다.
+      // 떼어진 노드, 블록/배열 정보, store의 값, VM의 캐시를 인스턴스가 붙들지 않게 한다.
       nodes.length = 0;
       store.clear();
+      graph.clear();
       exprInstancePool.clear();
       scopeParentPool.clear();
-      regionPool.clear();
-      branchPool.clear();
+      blockPool.clear();
       arrayPool.clear();
       this.forEndCache.clear();
       this.ifRangesCache.clear();
@@ -697,16 +696,24 @@ export class VM {
       // 이 클로저는 VM을 잡고 있다. 호출자가 인스턴스를 들고 있어도 VM이 거둬지도록 VM을 안 잡는 함수로 바꾼다.
       inst.destroy = noop;
       inst.update = noop;
+      // 비운 풀, store, 그래프 객체와 store를 잡은 snapshot 클로저도 호출자가 인스턴스를 들고 있으면 남으므로 놓는다.
+      // 타입은 그대로 두어 해체한 인스턴스에서 읽으면 null이다.
+      const released = inst as unknown as Record<string, unknown>;
+      released.snapshot = null;
+      released.blockPool = null;
+      released.scopeParentPool = null;
+      released.arrayPool = null;
+      released.exprInstances = null;
+      released.runtimeGraph = null;
+      released.store = null;
     };
     const inst = {
       nodes,
-      regionPool,
-      branchPool,
+      blockPool,
       scopeParentPool,
       arrayPool,
       exprInstances: exprInstancePool.pool,
-      exprGraph: exprInstancePool.graph,
-      deriveSubscribers: exprInstancePool.deriveSubscribers,
+      runtimeGraph: graph,
       store,
       destroy,
       snapshot: snapshotOf(module, store, arrayPool),
@@ -720,7 +727,7 @@ export class VM {
     indexRef: number,
     bodyStart: number,
     forEndPc: number,
-    targetBranchIndex: number,
+    targetBranchBlockNode: number,
     argumentSourcePairs: TScope,
     compId: number,
     pathPrefix: string,
@@ -733,14 +740,14 @@ export class VM {
     // 인터리브 (kind, ref) - argumentSourcePairs와 동형. count-for는 (RAW, i), array-for는 (STORE, 인덱스 leaf).
     walkStacks.loopIndexStack.push(indexKind, indexRef);
     const { scopeUidStack } = walkStacks;
-    scopeUidStack.push(this.allocScopeUid(scopeUidStack[scopeUidStack.length - 1], targetBranchIndex));
+    scopeUidStack.push(this.allocScopeUid(scopeUidStack[scopeUidStack.length - 1], targetBranchBlockNode));
     const built = this.interpreter.interpret(
       this,
       argumentSourcePairs,
       compId,
       bodyStart,
       forEndPc,
-      targetBranchIndex,
+      targetBranchBlockNode,
       pathPrefix,
       loopIndexBase,
       walkStacks,
@@ -885,83 +892,61 @@ export class VM {
     return info.sizeLeafIndex;
   };
 
-  // @for region의 회차를 next개로 맞춘다 - 늘면 늘어난 꼬리 회차 i마다 buildIteration(i)로 만들고 한 번에 붙이고,
-  // 줄면 꼬리를 떼어낸다. buildIteration은 회차 branch를 region에 더하고 노드를 담는 일까지 한다.
-  resizeFor = (forRegionIndex: number, next: number, buildIteration: (i: number) => void): void => {
-    const cur = this.regionPool.entries[forRegionIndex].branchIndices.length;
+  // @for 블록의 회차를 next개로 맞춘다 - 늘면 늘어난 꼬리 회차 i마다 buildIteration(i)로 만들고 한 번에 붙이고,
+  // 줄면 꼬리를 떼어낸다. buildIteration은 회차 가지 블록을 @for 블록에 더하고 노드를 담는 일까지 한다.
+  resizeFor = (forBlockNode: number, next: number, buildIteration: (i: number) => void): void => {
+    const cur = childCountOf(this.graph, forBlockNode);
     for (let i = cur; i < next; i++) {
       buildIteration(i);
     }
     if (next > cur) {
-      attachGrownIterations(this.store, this.exprInstancePool, this.regionPool, this.branchPool, forRegionIndex, cur);
+      attachGrownIterations(this.store, this.graph, this.blockPool, forBlockNode, cur);
+      this.notifyChangedNodes();
     }
     if (next < cur) {
-      truncateFor(
-        this.store,
-        this.exprInstancePool,
-        this.scopeParentPool,
-        this.regionPool,
-        this.branchPool,
-        forRegionIndex,
-        next,
-      );
+      truncateFor(this.store, this.graph, this.scopeParentPool, this.blockPool, forBlockNode, next);
     }
   };
 
-  // 부모 가지 밑에 @for region을 열고 그 regionIndex를 돌려준다. 부모 가지에 자식으로 등록해 부모가 detach될 때
-  // 따라 떼어지게 한다. anchor는 resume이 SSR DOM의 앵커를 넘길 때만 받는다. 앵커를 DOM 어디에 붙일지는 호출자 몫.
-  openForRegion = (branchIndex: number, countLeafIndex: number, anchor?: Comment): number => {
-    const forRegionIndex = appendForRegion(this.regionPool, countLeafIndex, anchor);
-    this.branchAt(branchIndex).childRegionIndices.push(forRegionIndex);
-    return forRegionIndex;
-  };
+  // 부모 가지 블록 밑에 @for 블록을 열고 그 블록 노드를 돌려준다. 부모 가지 블록의 자식이 되어 부모가 detach될 때
+  // 따라 떼어진다. anchor는 resume이 SSR DOM의 앵커를 넘길 때만 받는다. 앵커를 DOM 어디에 붙일지는 호출자 몫.
+  openForBlock = (branchBlockNode: number, anchor?: Comment): number =>
+    appendForBlock(this.blockPool, this.graph, branchBlockNode, anchor);
 
-  regionAt = (regionIndex: number): TRegion => this.regionPool.entries[regionIndex];
+  blockOf = (blockNode: number): TBlock => this.blockPool.entries[blockNode];
 
-  branchAt = (branchIndex: number): TBranch => this.branchPool.entries[branchIndex];
+  // @for 블록에 빈 회차 가지 블록을 더하고 그 블록 노드를 돌려준다. 노드와 구독은 호출자가 build해 담는다.
+  // countNode는 개수 @for의 행 수 식 노드다 - 회차 블록 노드로 회차 번호를 label로 한 group 간선을 건다. 배열 @for와
+  // 본문에 식이 없는 개수 @for는 NO_EDGE_START다.
+  appendIteration = (forBlockNode: number, countNode: number): number =>
+    appendIterationBlock(this.blockPool, this.graph, forBlockNode, countNode);
 
-  // @for region에 빈 회차 가지를 더하고 그 branchIndex를 돌려준다. 노드와 구독은 호출자가 build해 담는다.
-  // edgeStartNode와 edgeLabel은 회차 가지가 실은 식 인스턴스에 거는 간선이다(TBranch). 개수 @for는 (행 수 식
-  // 인스턴스, 행 번호), 배열 @for는 부모 가지의 두 값이다.
-  appendIteration = (forRegionIndex: number, edgeStartNode: number, edgeLabel: number): number => {
-    const branchIndex = appendBranchOfForRegion(this.regionPool, this.branchPool, forRegionIndex);
-    const branch = this.branchAt(branchIndex);
-    branch.edgeStartNode = edgeStartNode;
-    branch.edgeLabel = edgeLabel;
-    return branchIndex;
-  };
-
-  // 부모 가지 밑에 @if region을 열고 지금 보이는 가지까지 만든다. IF/IF_EXPR 두 해석기가 같은 순서를 밟는 부분이다 -
-  // region 등록, 조건 구독, 보이는 가지 build, 안 보이는 가지에 lazyBuild 설치(켜질 때 이것으로 만든다).
+  // 부모 가지 블록 밑에 @if 블록을 열고 지금 보이는 가지까지 만든다. IF/IF_EXPR 두 해석기가 같은 순서를 밟는 부분이다 -
+  // 블록 등록, 조건 구독, 보이는 가지 build, 안 보이는 가지에 lazyBuild 설치(켜질 때 이것으로 만든다).
   // 가지는 부른 시점의 해석기로 만든다 - resume 중에는 SSR 노드를 연결하고 runtime은 새로 만든다.
   // anchor를 DOM 어디에 붙일지는 호출자 몫이다. 다음 pc(IF_END 다음)를 돌려준다.
   //
-  // edgeStartNode는 조건 식 인스턴스다. then/else 가지가 실은 식 인스턴스에 label then/else로 간선을 건다. 조건이
-  // 식 인스턴스가 아니면(IF - 본문에 식 인스턴스가 없다) NO_EDGE_START다.
-  openIfRegion = (
+  // condNode는 조건 식 노드다. then/else 가지 블록 노드로 label then/else인 고르기 간선을 건다. 조건이 식이 아니면
+  // (IF - 본문에 식이 없다) NO_EDGE_START다.
+  openIfBlock = (
     pc: number,
     condLeafIndex: number,
-    edgeStartNode: number,
+    condNode: number,
     condInitial: unknown,
     argumentSourcePairs: TScope,
     compId: number,
     pathPrefix: string,
     loopIndexBase: number,
     walkStacks: TWalkStacks,
-    branchIndex: number,
+    branchBlockNode: number,
     anchor: Comment,
   ): number => {
-    const regionIndex = appendIfRegion(this.regionPool, this.branchPool, condLeafIndex, anchor);
-    this.branchAt(branchIndex).childRegionIndices.push(regionIndex);
-    const region = this.regionPool.entries[regionIndex];
-    const thenBranchIndex = region.branchIndices[THEN_INDEX];
-    const elseBranchIndex = region.branchIndices[ELSE_INDEX];
-    const thenBranch = this.branchPool.entries[thenBranchIndex];
-    const elseBranch = this.branchPool.entries[elseBranchIndex];
-    thenBranch.edgeStartNode = edgeStartNode;
-    thenBranch.edgeLabel = LABEL_THEN;
-    elseBranch.edgeStartNode = edgeStartNode;
-    elseBranch.edgeLabel = LABEL_ELSE;
+    const ifBlockNode = appendIfBlock(this.blockPool, this.graph, branchBlockNode, condNode, anchor);
+    const ifBlock = this.blockOf(ifBlockNode);
+    const thenBlockNode = childAt(this.graph, ifBlockNode, THEN_INDEX);
+    const elseBlockNode = childAt(this.graph, ifBlockNode, ELSE_INDEX);
+    const thenBranch = this.blockOf(thenBlockNode);
+    const elseBranch = this.blockOf(elseBlockNode);
 
     const { ifBodyEnd, elseBodyStart, ifEndPc } = this.cachedIfRanges(pc);
 
@@ -972,7 +957,7 @@ export class VM {
 
     const buildThen = () => {
       thenBranch.nodes = nodesOf(
-        this.interpret(argumentSourcePairs, compId, pc, ifBodyEnd, thenBranchIndex, pathPrefix, loopIndexBase, stacks),
+        this.interpret(argumentSourcePairs, compId, pc, ifBodyEnd, thenBlockNode, pathPrefix, loopIndexBase, stacks),
       );
     };
     const buildElse = () => {
@@ -985,7 +970,7 @@ export class VM {
                 compId,
                 elseBodyStart,
                 ifEndPc,
-                elseBranchIndex,
+                elseBlockNode,
                 pathPrefix,
                 loopIndexBase,
                 stacks,
@@ -993,10 +978,10 @@ export class VM {
             );
     };
 
-    this.subscribeIfCond(branchIndex, condLeafIndex, regionIndex);
+    this.subscribeIfCond(branchBlockNode, condLeafIndex, ifBlockNode);
 
     // build는 "생성만" 한다 - 보이는 가지의 노드를 만들어 branch.nodes에 담고 shownIndex만 정한다. DOM 부착과
-    // 구독 등록은 attachIf가 일괄한다. anchor는 평평한 형제라, 여기서 자식 노드를 붙이면 부모 nodes에 섞여 detach가
+    // 구독 등록은 attachBlock이 일괄한다. anchor는 평평한 형제라, 여기서 자식 노드를 붙이면 부모 nodes에 섞여 detach가
     // 깨진다.
     const shownIndex = condInitial ? THEN_INDEX : ELSE_INDEX;
     if (shownIndex === THEN_INDEX) {
@@ -1008,32 +993,26 @@ export class VM {
       elseBranch.built = true;
       thenBranch.lazyBuild = buildThen;
     }
-    region.shownIndex = shownIndex;
+    ifBlock.shownIndex = shownIndex;
 
     return ifEndPc + 1; // IF_END 마커 소비 - if 블록 다음 pc
   };
 
   // @if 조건 칸 구독을 부모 가지에 실어, 조건이 바뀌면 then/else 가지를 켠다. 조건 칸이 없으면(-1, CONST 조건)
   // 안 변하니 구독을 걸지 않는다(초기 가지로 고정).
-  subscribeIfCond = (branchIndex: number, condLeafIndex: number, regionIndex: number): void => {
+  subscribeIfCond = (branchBlockNode: number, condLeafIndex: number, ifBlockNode: number): void => {
     if (condLeafIndex === -1) {
       return;
     }
-    this.subscribeOnBranch(branchIndex, condLeafIndex, (condValue) => {
-      activateIf(
-        this.store,
-        this.exprInstancePool,
-        this.regionPool,
-        this.branchPool,
-        regionIndex,
-        condValue ? THEN_INDEX : ELSE_INDEX,
-      );
+    this.subscribeOnBranch(branchBlockNode, condLeafIndex, (condValue) => {
+      activateIf(this.store, this.graph, this.blockPool, ifBlockNode, condValue ? THEN_INDEX : ELSE_INDEX);
+      this.notifyChangedNodes();
     });
   };
 
   // leafIndex 구독을 가지에 실어 가지와 생애를 함께 한다 - 가지가 detach/free되면 감시도 꺼진다.
-  subscribeOnBranch = (branchIndex: number, leafIndex: number, onChange: (v: unknown) => void): void => {
-    const branch = this.branchAt(branchIndex);
+  subscribeOnBranch = (branchBlockNode: number, leafIndex: number, onChange: (v: unknown) => void): void => {
+    const branch = this.blockOf(branchBlockNode);
     branch.leafIndices.push(leafIndex);
     branch.updateFns.push(onChange);
     this.store.subscribe(leafIndex, onChange);
@@ -1054,7 +1033,7 @@ export class VM {
     };
   };
 
-  // 발생 시점에 필드 하나의 값을 낸다. 식 필드는 여기서 식 인스턴스 없이 한 번 센다(evaluateOnce) - 결과가 원시면
+  // 발생 시점에 필드 하나의 값을 낸다. 식 필드는 여기서 식 인스턴스 없이 한 번 평가한다(evaluateOnce) - 결과가 원시면
   // 그 값, 객체/배열이면 그 시작 leafIndex부터 조립한다.
   assembledValue = (p: TAssembled): unknown => {
     const steps = compiledStepsOf(this.module, p.typeRef);
@@ -1139,12 +1118,12 @@ export class VM {
   pushArrayElement = (array: TLeafObject, elem: unknown): void => {
     const info = this.arrayInfoOf(array[NODE_BASE]);
     this.plantArrayElement(elem, info);
-    // 인덱스 leaf도 동기로 하나 잇는다 - 단 이 배열이 @for로 순회 중일 때만(forRegionIndices). 순회 전이면
-    // reactiveArrayFor의 lazy 채움에 맡긴다. "@for 순회 중"의 신호는 forRegionIndices지 indexLeafIndices.length가
+    // 인덱스 leaf도 동기로 하나 잇는다 - 단 이 배열이 @for로 순회 중일 때만(forBlockNodes). 순회 전이면
+    // reactiveArrayFor의 lazy 채움에 맡긴다. "@for 순회 중"의 신호는 forBlockNodes지 indexLeafIndices.length가
     // 아니다 - 요소가 전부 제거돼 빈 배열(length 0)이어도 순회는 진행 중이라, length로 판단하면 이 채움을
-    // 건너뛰어 인덱스 없는 요소가 쌓이고 region과 어긋난다. 새 요소는 꼬리라 인덱스 = 마지막 자리.
+    // 건너뛰어 인덱스 없는 요소가 쌓이고 @for 블록과 어긋난다. 새 요소는 꼬리라 인덱스 = 마지막 자리.
     const tail = info.elemStartLeafIndices.length - 1;
-    if (info.forRegionIndices.length > 0) {
+    if (info.forBlockNodes.length > 0) {
       info.indexLeafIndices[tail] = this.store.alloc([tail]);
     }
     if (info.sizeLeafIndex !== null) {
@@ -1185,7 +1164,7 @@ export class VM {
           this.freeArrayElement(elemStart, child.elemTypeRef);
         }
         if (child.sizeLeafIndex !== null) {
-          this.store.free(child.sizeLeafIndex, 1); // @for에 쓰였으면 길이 칸도 회수(region은 removeBranchAt 재귀가 뗌)
+          this.store.free(child.sizeLeafIndex, 1); // @for에 쓰였으면 길이 칸도 회수(@for 블록은 removeBranchAt 재귀가 뗌)
         }
         freeArrayInfo(this.arrayPool, Number(this.store.get(cursor)));
       }
@@ -1196,30 +1175,22 @@ export class VM {
   };
 
   // 배열 요소 제거 - i번째 요소를 재귀 회수(freeElem)하고 목록(elemStartLeafIndices)에서 뺀다. 이 배열을
-  // 순회하는 @for마다(forRegionIndices) 그 region의 i번째 회차 DOM만 뗀다 - 나머지 회차는 자기 요소 leaf를 그대로 보므로 무손상
+  // 순회하는 @for마다(forBlockNodes) 그 @for 블록의 i번째 회차 DOM만 뗀다 - 나머지 회차는 자기 요소 leaf를 그대로 보므로 무손상
   // (재빌드/재바인딩 없음). 중간 제거라 뒤 목록이 당겨지지만 store의 요소 leaf는 안 움직인다. 길이 칸
   // (sizeLeafIndex)을 새 개수로 set해 둔다 - DOM과 목록을 이미 손수 줄여 놨으니 그 발화(onSize)는 next===cur라
   // no-op이고(이중 제거 없음), 목적은 값을 진실과 맞춰 다음 push의 grow 발화가 동등성에 안 막히게 하는 것이다.
   removeArrayElementAt = (array: TLeafObject, i: number): void => {
     const info = this.arrayInfoOf(array[NODE_BASE]);
-    for (const forRegionIndex of info.forRegionIndices) {
-      removeBranchAt(
-        this.store,
-        this.exprInstancePool,
-        this.scopeParentPool,
-        this.regionPool,
-        this.branchPool,
-        forRegionIndex,
-        i,
-      );
+    for (const forBlockNode of info.forBlockNodes) {
+      removeBranchAt(this.store, this.graph, this.scopeParentPool, this.blockPool, forBlockNode, i);
     }
     this.freeArrayElement(info.elemStartLeafIndices[i], info.elemTypeRef);
     info.elemStartLeafIndices.splice(i, 1);
-    // 인덱스 leaf 처리(@for로 순회 중일 때만 - push와 같은 forRegionIndices 기준) - i번째 인덱스 칸을 회수하고
+    // 인덱스 leaf 처리(@for로 순회 중일 때만 - push와 같은 forBlockNodes 기준) - i번째 인덱스 칸을 회수하고
     // 목록에서 뺀 뒤, 뒤로 당겨진 요소들의 인덱스 leaf를 새 자리 번호로 set한다. 이 leaf를 몸체 ${i}가 구독하고
     // $n이 발화 시 읽으므로, 중간 제거로 뒤가 당겨져도 표시/이벤트 인덱스가 자동 정합한다(값 고정/위치 이동 설계).
     // 칸은 배열이 소유한다 - 자리 번호라 순회하는 @for가 여럿이어도 값이 같아, 회차들이 같은 칸을 함께 구독한다.
-    if (info.forRegionIndices.length > 0) {
+    if (info.forBlockNodes.length > 0) {
       this.store.free(info.indexLeafIndices[i], 1);
       info.indexLeafIndices.splice(i, 1);
       for (let k = i; k < info.indexLeafIndices.length; k++) {
@@ -1229,9 +1200,10 @@ export class VM {
     if (info.sizeLeafIndex !== null) {
       this.store.set(info.sizeLeafIndex, info.elemStartLeafIndices.length);
     }
-    // 인덱스 접근 식(`${rows[cursor].title}`)은 배열 필드 leaf를 구독한다. 요소가 당겨져 같은 인덱스가 다른
-    // 요소를 가리키게 됐지만, 그 leaf의 값(arrayInfoIndex)은 그대로라 set으로는 구독 함수가 호출되지 않는다.
-    // 호출되면 식이 다시 세어 ELEM_AT이 지금 목록에서 요소를 찾고, READ_LEAF 구독도 그 요소의 leaf에 다시 건다.
+    // 인덱스 접근 식(`${rows[cursor].title}`)은 배열 필드 leaf로 가는 leaf 간선이 있다. 요소가 당겨져 같은 인덱스가
+    // 다른 요소를 가리키게 됐지만, 그 leaf의 값(arrayInfoIndex)은 그대로라 set으로는 통지 전 단계가 그 식을 표시하지
+    // 않는다. 통지하면 식을 다시 평가해 ELEM_AT이 지금 목록에서 요소를 찾고, READ_LEAF의 leaf 간선도 그 요소의 leaf로
+    // 옮긴다.
     this.store.notify(array[NODE_BASE]);
   };
 
@@ -1240,7 +1212,7 @@ export class VM {
   // 구독은 자리에 그대로 있고, 각 회차가 보던 leaf의 값이 바뀌어 구독 발화로 화면이 따라온다.
   //
   // 그래서 안 건드리는 것들: elemStartLeafIndices(요소 자리는 그대로), indexLeafIndices(자리 번호라
-  // [i]의 값은 늘 i), forRegionIndices(순회하는 region은 자리에 그대로), sizeLeafIndex(길이 불변).
+  // [i]의 값은 늘 i), forBlockNodes(순회하는 @for 블록은 자리에 그대로), sizeLeafIndex(길이 불변).
   // removeAt과 정반대다 - 그쪽은 목록을 당기고 값을 안 옮긴다.
   //
   // 요소가 중첩 배열을 품으면 그 두 배열끼리 다시 이 규칙을 적용한다(swapArrayContents).
@@ -1303,13 +1275,13 @@ export class VM {
     // 인덱스 칸을 먼저 맞춘다 - 아래 길이 칸 set이 내는 grow 발화가 addIterationBranch(i)를 부르고
     // 그게 indexLeafIndices[i]를 읽는다(reactiveArrayFor). 순서가 뒤집히면 없는 칸을 읽는다.
     // 자리 번호라 옮기지 않고 각자 자기 길이에 맞춰 늘리고 줄인다. 순회 중일 때만 다룬다
-    // (forRegionIndices 기준) - push/removeAt과 같은 규칙.
-    if (shorter.forRegionIndices.length > 0) {
+    // (forBlockNodes 기준) - push/removeAt과 같은 규칙.
+    if (shorter.forBlockNodes.length > 0) {
       for (let k = kept; k < shorter.elemStartLeafIndices.length; k++) {
         shorter.indexLeafIndices[k] = this.store.alloc([k]);
       }
     }
-    if (longer.forRegionIndices.length > 0) {
+    if (longer.forBlockNodes.length > 0) {
       for (const indexLeafIndex of longer.indexLeafIndices.splice(kept)) {
         this.store.free(indexLeafIndex, 1);
       }
@@ -1348,17 +1320,9 @@ export class VM {
     // 꼬리 제거 - 회차 DOM(truncateFor)을 먼저 떼고 요소 leaf를 회수해야 한다. 반대로 하면 떼는 도중
     // 회차가 이미 반납된 leaf를 읽는다.
     if (shrunk) {
-      if (info.forRegionIndices.length > 0) {
-        for (const forRegionIndex of info.forRegionIndices) {
-          truncateFor(
-            this.store,
-            this.exprInstancePool,
-            this.scopeParentPool,
-            this.regionPool,
-            this.branchPool,
-            forRegionIndex,
-            kept,
-          );
+      if (info.forBlockNodes.length > 0) {
+        for (const forBlockNode of info.forBlockNodes) {
+          truncateFor(this.store, this.graph, this.scopeParentPool, this.blockPool, forBlockNode, kept);
         }
         for (const indexLeafIndex of info.indexLeafIndices.splice(kept)) {
           this.store.free(indexLeafIndex, 1);
@@ -1370,10 +1334,10 @@ export class VM {
     }
 
     // 꼬리 추가 - push와 같은 순서(요소를 심고 인덱스 leaf를 잇는다). 인덱스 leaf는 순회 중일 때만
-    // 채운다(forRegionIndices 기준) - 순회 전이면 reactiveArrayFor의 lazy 채움에 맡긴다.
+    // 채운다(forBlockNodes 기준) - 순회 전이면 reactiveArrayFor의 lazy 채움에 맡긴다.
     for (let i = kept; i < elems.length; i++) {
       this.plantArrayElement(elems[i], info);
-      if (info.forRegionIndices.length > 0) {
+      if (info.forBlockNodes.length > 0) {
         info.indexLeafIndices[i] = this.store.alloc([i]);
       }
     }
@@ -1383,7 +1347,7 @@ export class VM {
     if (info.sizeLeafIndex !== null) {
       this.store.set(info.sizeLeafIndex, info.elemStartLeafIndices.length);
     }
-    // 줄었으면 꼬리 자리를 가리키던 인덱스 접근 식이 다시 세어 범위 밖 에러를 내게 한다. 겹치는 자리는
+    // 줄었으면 꼬리 자리를 가리키던 인덱스 접근 식을 다시 평가해 범위 밖 에러를 내게 한다. 겹치는 자리는
     // 값만 덮어써 가리키는 leaf가 그대로라, 같거나 늘면 호출하지 않는다.
     if (shrunk) {
       this.store.notify(arrayLeafIndex);
@@ -1449,7 +1413,7 @@ export class VM {
 
   // 내가 document에 단 위임 리스너를 전부 뗀다. 리스너 클로저가 this를 잡아 인터프리터
   // (store/pool 전체)를 살려두므로, 떼지 않으면 인스턴스가 GC되지 않는다. 인스턴스 해체(destroy)의
-  // 리스너 축 - DOM/구독 축은 rootRegion.detach가 맡는다(Blueprint의 destroy가 둘을 묶는다).
+  // 리스너 축 - DOM/구독 축은 루트 블록의 detachBlock이 맡는다(Blueprint의 destroy가 둘을 묶는다).
   removeDelegates = () => {
     for (const [domEventName, listener] of this.installedDelegates) {
       document.removeEventListener(domEventName, listener);
@@ -1471,7 +1435,7 @@ export class VM {
     offset: number,
     update: (v: unknown) => void,
     argumentSourcePairs: TScope,
-    branchIndex: number,
+    branchBlockNode: number,
   ) => {
     const ref = slotRef(argumentSourcePairs, scopeIndex);
     const kind = slotKind(argumentSourcePairs, scopeIndex);
@@ -1486,22 +1450,22 @@ export class VM {
     // STORE 슬롯의 ref는 base leafIndex. 객체 필드면 base+offset이 그 leaf.
     const leafIndex = ref + offset;
     const initial = this.store.get(leafIndex) ?? "";
-    this.bindLeaf(leafIndex, update, branchIndex);
+    this.bindLeaf(leafIndex, update, branchBlockNode);
     return initial;
   };
 
   // leaf를 가지에 실어 통지 구독한다. 구독은 가지가 붙을 때 걸리고 떼질 때 풀린다(restoreBranchSubs,
   // teardownBranchSubs). bindVar의 변수 leaf와 bindExpr의 결과 leaf가 함께 쓴다.
-  bindLeaf = (leafIndex: number, update: (v: unknown) => void, branchIndex: number): void => {
-    const branch = this.branchAt(branchIndex);
+  bindLeaf = (leafIndex: number, update: (v: unknown) => void, branchBlockNode: number): void => {
+    const branch = this.blockOf(branchBlockNode);
     branch.leafIndices.push(leafIndex);
     branch.updateFns.push(update);
   };
 
-  // scopeUid를 할당해 그 scope를 연 가지(branchIndex)의 목록에 더한다. 가지를 반납할 때 함께 반납된다.
-  allocScopeUid = (parentScopeUid: number, branchIndex: number): number => {
+  // scopeUid를 할당해 그 scope를 연 가지(branchBlockNode)의 목록에 더한다. 가지를 반납할 때 함께 반납된다.
+  allocScopeUid = (parentScopeUid: number, branchBlockNode: number): number => {
     const scopeUid = this.scopeParentPool.alloc(parentScopeUid);
-    addScopeUidToBranch(this.branchAt(branchIndex), scopeUid);
+    addScopeUidToBranch(this.blockOf(branchBlockNode), scopeUid);
     return scopeUid;
   };
 
@@ -1510,48 +1474,102 @@ export class VM {
     this.module.globalExprBase[compId] + localExprIndex;
 
   // 식 인스턴스를 가지에 싣고 그 값과 인스턴스 번호를 돌려준다. 인스턴스는 식의 level 깊이에 있는 scope에 둔다. level이
-  // 이 자리를 컴포넌트 안에서 감싼 @for 깊이보다 낮으면 같은 (globalExprIndex, scopeUid)로 공유 중인 인스턴스를
-  // 재사용하고, 없으면 새로 만들어 세고 입력 leaf에 파생 구독을 건다. 같은 깊이면 행마다 값이 달라 공유할 것이 없어 늘
-  // 새로 만든다. 구독은 인스턴스를 반납할 때까지 둔다.
+  // 이 자리를 컴포넌트 안에서 감싼 @for 깊이보다 낮으면 같은 (globalExprIndex, scopeUid)로 공유 중인 노드를 찾고
+  // 없으면 만든다(graph.nodeOf). 같은 깊이면 행마다 값이 달라 공유할 것이 없어 늘 새로 만든다(graph.createNode).
   //
-  // 재사용하면 식을 세지 않고 결과 leaf를 읽는다. 인스턴스가 쉬는 동안 입력이 바뀌어 낡았으면 이 가지가 붙을 때
-  // recountPending이 센다.
+  // 가지 블록 노드에서 식 노드로 observer 간선을 걸고, 식 노드가 낡았으면 평가 대상인지 보지 않고 평가해 값을 받는다
+  // (graph.freshValueOf) - 만드는 가지는 곧 보일 가지라 값이 꼭 있어야 한다. 평가하다 throw하면 건 간선을 지워 다른
+  // observer가 없는 식 노드를 반납하고 다시 throw한다. 간선은 가지 블록 노드가 없어질 때 removeBlockNode가 지운다. 공유
+  // 중인 노드를 다시 평가해 값이 바뀌었으면 그래프가 결과 leaf에 기록하고, 가지를 붙인 뒤 notifyChangedNodes가 통지한다.
   addExprInstance = (
     globalExprIndex: number,
     pairs: TScope,
-    branchIndex: number,
+    branchBlockNode: number,
     walkStacks: TWalkStacks,
     loopIndexBase: number,
   ): { exprInstanceIndex: number; value: unknown } => {
-    const { exprInstancePool } = this;
+    const { graph } = this;
     const level = this.exprLevels[globalExprIndex];
     const forDepth = forDepthOf(walkStacks, loopIndexBase);
     const scopeUid = scopeUidAtLevel(walkStacks, forDepth, level);
-    const shared = level < forDepth;
-    let exprInstanceIndex = shared ? exprInstancePool.findShared(globalExprIndex, scopeUid) : NOT_SHARED;
+    const exprInstanceIndex =
+      level < forDepth
+        ? graph.nodeOf(globalExprIndex, pairs, scopeUid)
+        : graph.createNode(globalExprIndex, pairs, scopeUid);
+    graph.addEdge(branchBlockNode, exprInstanceIndex, EDGE_OBSERVE, 0);
     let value: unknown;
-    if (exprInstanceIndex === NOT_SHARED) {
-      exprInstanceIndex = exprInstancePool.create(globalExprIndex, pairs, scopeUid);
-      value = exprInstancePool.evaluateOrFree(exprInstanceIndex);
-      if (shared) {
-        exprInstancePool.markShared(exprInstanceIndex);
-      }
-      exprInstancePool.subscribeInputs(exprInstanceIndex);
-    } else {
-      value = exprInstancePool.valueOf(exprInstanceIndex);
-    }
-    exprInstancePool.retainByBranch(exprInstanceIndex);
-    const branch = this.branchAt(branchIndex);
-    addExprInstanceToBranch(branch, exprInstanceIndex);
-    // 가지에 간선의 시작점이 있으면 그 시작점에서 이 식 인스턴스로 간선을 건다. 가지가 없어질 때 freeBranchTree가 지운다.
-    if (branch.edgeStartNode !== NO_EDGE_START) {
-      exprInstancePool.graph.addEdge(branch.edgeStartNode, exprInstanceIndex, branch.edgeLabel);
+    try {
+      value = graph.freshValueOf(exprInstanceIndex);
+    } catch (error) {
+      graph.removeEdge(branchBlockNode, exprInstanceIndex, EDGE_OBSERVE, 0);
+      throw error;
     }
     return { exprInstanceIndex, value };
   };
 
+  // 통지 전 단계(store.setDeriveStage로 등록한다). 바뀐 leaf마다 그 leaf를 읽는 노드를 표시하고(markLeafChanged), 표시를
+  // 모두 끝낸 뒤 평가한다(evaluateMarked). 다시 평가한 값이 바뀐 노드(changedNodes)는 그래프가 평가할 때 결과 leaf에
+  // 기록했다. 그 결과 leaf를 돌려준다(없으면 null). 노드 평가가 throw하면 그래프가 나머지를 모두 평가한 뒤 첫 예외를
+  // throw하고, 그 예외를 onError로 넘긴 뒤 계속한다.
+  //
+  // 기록한 결과 leaf도 표시해 다시 평가한다. 합성 인자로 넘긴 식의 결과를 자식 식이 읽으면 둘 사이에 값 입력 간선이 없어
+  // 결과 leaf의 leaf 간선으로만 이어진다. 값이 바뀐 노드가 없으면 끝난다 - 식의 의존은 순환이 없다.
+  evaluateChangedLeafReaders = (changed: ReadonlySet<number>, onError: (error: unknown) => void): number[] | null => {
+    const { graph, exprInstancePool } = this;
+    const { changedNodes } = graph;
+    for (const leafIndex of changed) {
+      graph.markLeafChanged(leafIndex);
+    }
+    let resultLeaves: number[] | null = null;
+    for (;;) {
+      try {
+        graph.evaluateMarked();
+      } catch (error) {
+        onError(error);
+      }
+      if (changedNodes.length === 0) {
+        return resultLeaves;
+      }
+      for (const node of changedNodes) {
+        const resultLeaf = exprInstancePool.resultLeafOf(node);
+        if (resultLeaf !== undefined) {
+          resultLeaves ??= [];
+          resultLeaves.push(resultLeaf);
+          graph.markLeafChanged(resultLeaf);
+        }
+      }
+      changedNodes.length = 0;
+    }
+  };
+
+  // 가지를 붙인 뒤 호출한다. 붙일 때 블록이 요청해 다시 평가한 노드 중 값이 바뀐 노드(changedNodes)의 결과 leaf를
+  // 통지한다. 결과 leaf에는 그래프가 평가할 때 이미 기록했다. 가지는 대개 통지 단계에서 붙어, 이 결과 leaf를 돌려받을
+  // 통지 전 단계는 이미 끝났다.
+  //
+  // 결과 leaf를 모아 changedNodes를 비운 뒤에 통지한다. 통지가 통지 전 단계를 다시 실행해 changedNodes를 채우고
+  // 비우기 때문이다.
+  notifyChangedNodes = (): void => {
+    const { graph, exprInstancePool } = this;
+    const { changedNodes } = graph;
+    if (changedNodes.length === 0) {
+      return;
+    }
+    const resultLeaves: number[] = [];
+    for (const node of changedNodes) {
+      const resultLeaf = exprInstancePool.resultLeafOf(node);
+      if (resultLeaf !== undefined) {
+        resultLeaves.push(resultLeaf);
+      }
+    }
+    changedNodes.length = 0;
+    for (const resultLeaf of resultLeaves) {
+      this.store.notify(resultLeaf);
+    }
+  };
+
   // 식 인스턴스의 결과를 담을 leaf를 돌려준다. 처음이면 잡아 첫 값을 넣고, 인스턴스가 돌려준 값이 그 leaf에 쓰이도록
-  // 연결한다. 이미 있으면(공유한 인스턴스) 그 leaf를 그대로 돌려준다. 결과 leaf는 인스턴스를 든 가지가 모두 없어질 때 반납된다(freeBranchTree). 보간 식과 IF_EXPR 조건이 함께 쓴다.
+  // 연결한다. 이미 있으면(공유한 인스턴스) 그 leaf를 그대로 돌려준다. 결과 leaf는 그래프가 식 노드를 반납할 때
+  // 함께 반납된다(freeIfUnheld). 보간 식과 IF_EXPR 조건이 함께 쓴다.
   allocResultLeaf = (exprInstanceIndex: number, value: unknown): number => {
     const sharedResultLeafIndex = this.exprInstancePool.resultLeafOf(exprInstanceIndex);
     if (sharedResultLeafIndex !== undefined) {
@@ -1562,28 +1580,28 @@ export class VM {
     return resultLeafIndex;
   };
 
-  // bindVar의 식 버전 - 연산자가 붙은 값(TEXT_EXPR/ATTR_*_EXPR)을 세어 현재 값을 주고, 식이
-  // 읽는 칸이 바뀌면 다시 센 값을 update에 넘긴다.
+  // bindVar의 식 버전 - 연산자가 붙은 값(TEXT_EXPR/ATTR_*_EXPR)을 평가해 현재 값을 주고, 식이
+  // 읽는 칸이 바뀌면 다시 평가한 값을 update에 넘긴다.
   //
-  // 식의 결과를 담을 leaf를 잡아 그 leaf를 통지 구독한다 - 식이 바뀌면 파생 구독이 그 leaf에 쓰고, 값이
-  // 달라졌을 때만 통지 구독인 update가 DOM을 쓴다. 결과 leaf는 식 인스턴스를 든 가지가 없어질 때
-  // 반납된다(freeBranchTree).
+  // 식의 결과를 담을 leaf를 잡아 그 leaf를 통지 구독한다 - 식이 바뀌면 그래프가 다시 평가해 그 leaf에 쓰고, 값이
+  // 달라졌을 때만 통지 구독인 update가 DOM을 쓴다. 결과 leaf는 그래프가 식 노드를 반납할 때 함께
+  // 반납된다(freeIfUnheld).
   bindExpr = (
     globalExprIndex: number,
     update: (v: unknown) => void,
     argumentSourcePairs: TScope,
-    branchIndex: number,
+    branchBlockNode: number,
     walkStacks: TWalkStacks,
     loopIndexBase: number,
   ) => {
     const { exprInstanceIndex, value } = this.addExprInstance(
       globalExprIndex,
       argumentSourcePairs,
-      branchIndex,
+      branchBlockNode,
       walkStacks,
       loopIndexBase,
     );
-    this.bindLeaf(this.allocResultLeaf(exprInstanceIndex, value), update, branchIndex);
+    this.bindLeaf(this.allocResultLeaf(exprInstanceIndex, value), update, branchBlockNode);
     return value;
   };
 
@@ -1599,7 +1617,7 @@ export class VM {
     node: Node,
     compId: number,
     argumentSourcePairs: TScope,
-    branchIndex: number,
+    branchBlockNode: number,
     walkStacks: TWalkStacks,
     loopIndexBase: number,
   ): void => {
@@ -1621,7 +1639,7 @@ export class VM {
             }
           },
           argumentSourcePairs,
-          branchIndex,
+          branchBlockNode,
         );
         node.textContent = lastValue as string;
         return;
@@ -1637,7 +1655,7 @@ export class VM {
             }
           },
           argumentSourcePairs,
-          branchIndex,
+          branchBlockNode,
           walkStacks,
           loopIndexBase,
         );
@@ -1659,13 +1677,13 @@ export class VM {
     lastValue =
       op === OP_ATTR_G_VAR || op === OP_ATTR_L_VAR
         ? // 이어서 scope_index, offset
-          this.bindVar(code[pc + 2], code[pc + 3], update, argumentSourcePairs, branchIndex)
+          this.bindVar(code[pc + 2], code[pc + 3], update, argumentSourcePairs, branchBlockNode)
         : // 이어서 expr_index
           this.bindExpr(
             this.globalExprIndexOf(compId, code[pc + 2]),
             update,
             argumentSourcePairs,
-            branchIndex,
+            branchBlockNode,
             walkStacks,
             loopIndexBase,
           );

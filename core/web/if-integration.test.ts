@@ -1,12 +1,13 @@
 // @if 통합 테스트 - 실제 컴파일러(.qubc -> .qubb)와 실제 runtime.js를 jsdom 위에서 돌린다.
-// 가짜 interpret 복제본이 아니라 진짜 경로를 검증한다: 바이트코드 해석 -> region 트리 -> lazy
-// build -> swap -> 재귀 구독. 검증은 사용자가 보는 결과(HTML)와 region 상태로 한다.
+// 가짜 interpret 복제본이 아니라 진짜 경로를 검증한다: 바이트코드 해석 -> 블록 트리 -> lazy
+// build -> swap -> 재귀 구독. 검증은 사용자가 보는 결과(HTML)와 블록 상태로 한다.
 //
 // 구독 0(안 보이는 가지)은 "비활성 가지 leaf를 set해도 화면이 안 바뀐다"로 행동 검증한다 -
 // createLeafStoreSubject는 subscribers를 노출하지 않으므로(최소 노출), 부작용으로 간접 확인한다.
 
 import assert from "node:assert/strict";
 import { before, test } from "node:test";
+import { childAt, childCountOf } from "./block.ts";
 import { compile } from "./runtime.ts";
 import { buildFixture } from "./test-helpers/build.ts";
 import { mount } from "./test-helpers/dom.ts"; // jsdom 전역 document 주입
@@ -39,12 +40,17 @@ const instantiate = (name: string, leafNames: string[], values: unknown) => {
   return { store: inst.store, inst, host, set };
 };
 
-// region 트리 탐색. branchOf: region의 슬롯(THEN/ELSE)을 전역 branchPool에서 Branch 객체로 푼다.
+// 블록 트리 탐색. own 간선을 따라 내려간다. @if 블록의 자식은 then, else 가지 블록 순이다.
+// branchNodeOf: @if 블록 노드의 가지(THEN/ELSE) 블록 노드. childIfBlockNode: 그 가지의 nth 자식 블록 노드.
 const THEN = 0;
 const ELSE = 1;
-const branchOf = (inst: any, region: any, slot: number) => inst.branchPool.entries[region.branchIndices[slot]];
-const childRegion = (inst: any, regionIndex: number, slot: number, nth = 0) =>
-  inst.regionPool.entries[branchOf(inst, inst.regionPool.entries[regionIndex], slot).childRegionIndices[nth]];
+const ROOT_BLOCK_NODE = 0;
+const branchNodeOf = (inst: any, ifBlockNode: number, slot: number) => childAt(inst.runtimeGraph, ifBlockNode, slot);
+const blockOf = (inst: any, blockNode: number) => inst.blockPool.entries[blockNode];
+const childIfBlockNode = (inst: any, ifBlockNode: number, slot: number, nth = 0) =>
+  childAt(inst.runtimeGraph, branchNodeOf(inst, ifBlockNode, slot), nth);
+const childCountOfBranch = (inst: any, ifBlockNode: number, slot: number) =>
+  childCountOf(inst.runtimeGraph, branchNodeOf(inst, ifBlockNode, slot));
 
 // 텍스트만 추출(주석 anchor/태그 제외) - swap 가시화 확인용.
 const texts = (host: ParentNode) => [...host.querySelectorAll("p")].map((p) => p.textContent);
@@ -53,10 +59,10 @@ const texts = (host: ParentNode) => [...host.querySelectorAll("p")].map((p) => p
 test("단일 if: 초기 then 렌더, anchor 유지", () => {
   const { host, inst } = instantiate("single_if", ["cond", "a", "b"], { cond: true, a: "A", b: "B" });
   assert.deepEqual(texts(host), ["A"], "then(a) 보임");
-  assert.match(host.innerHTML, /<!--qb:region#\d+-->/, "anchor 주석 존재");
-  const r = childRegion(inst, 0, THEN);
-  assert.equal(r.shownIndex, THEN);
-  assert.equal(branchOf(inst, r, ELSE).built, false, "else 미build(lazy)");
+  assert.match(host.innerHTML, /<!--qb:block#\d+-->/, "anchor 주석 존재");
+  const ifBlockNode = childIfBlockNode(inst, ROOT_BLOCK_NODE, THEN);
+  assert.equal(blockOf(inst, ifBlockNode).shownIndex, THEN);
+  assert.equal(blockOf(inst, branchNodeOf(inst, ifBlockNode, ELSE)).built, false, "else 미build(lazy)");
 });
 
 test("단일 if: swap이 보이는 가지를 바꾼다(A->B->A)", () => {
@@ -226,10 +232,10 @@ test("중첩 if: 바깥 then 활성 시 안쪽 if도 build/자식 등록", () =>
     c: "C",
   });
   assert.deepEqual(texts(host), ["A", "B"], "바깥 then의 a + 안쪽 then의 b");
-  const outer = childRegion(inst, 0, THEN);
-  assert.equal(branchOf(inst, outer, THEN).childRegionIndices.length, 1, "안쪽 if 1개 등록");
-  const inner = childRegion(inst, inst.regionPool.entries.indexOf(outer), THEN);
-  assert.equal(inner.shownIndex, THEN);
+  const outer = childIfBlockNode(inst, ROOT_BLOCK_NODE, THEN);
+  assert.equal(childCountOfBranch(inst, outer, THEN), 1, "안쪽 if 1개 등록");
+  const inner = childIfBlockNode(inst, outer, THEN);
+  assert.equal(blockOf(inst, inner).shownIndex, THEN);
 });
 
 test("중첩 if: 안쪽 swap은 바깥과 독립", () => {
@@ -268,7 +274,7 @@ test("else 없는 if: true면 렌더, false면 빈 자리(anchor만)", () => {
 
   const f = instantiate("no_else_if", ["cond", "a"], { cond: false, a: "A" });
   assert.deepEqual(texts(f.host), [], "빈 가지 - p 없음");
-  assert.match(f.host.innerHTML, /<!--qb:region#\d+-->/, "anchor는 남음");
+  assert.match(f.host.innerHTML, /<!--qb:block#\d+-->/, "anchor는 남음");
 
   f.set("cond", true); // 빈 else -> then 첫 build
   assert.deepEqual(texts(f.host), ["A"], "swap으로 then 등장");
@@ -285,7 +291,7 @@ test("형제 if: 같은 가지의 if 둘이 독립 swap", () => {
     d: "D",
   });
   assert.deepEqual(texts(host), ["A", "D"], "첫 if then(A) + 둘째 if else(D)");
-  assert.equal(branchOf(inst, inst.regionPool.entries[0], THEN).childRegionIndices.length, 2, "루트 가지에 if 2개");
+  assert.equal(childCountOfBranch(inst, ROOT_BLOCK_NODE, THEN), 2, "루트 가지에 if 2개");
 
   set("c1", false); // 첫 if만 swap
   assert.deepEqual(texts(host), ["B", "D"], "첫 if만 B로, 둘째 D 유지");

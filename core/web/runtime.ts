@@ -6,10 +6,10 @@
 // 바이트코드를 해석해 DOM과 구독을 만드는 VM은 vm.ts에 있다.
 
 import type { TArrayInfo } from "./array-info.ts";
+import { attachBlock } from "./block.ts";
 import { decode, type TModule, type TQubleBytecode } from "./decode.ts";
 import { createLeafStoreSubject } from "./leaf-store.ts";
 import { Pool } from "./pool-allocator.ts";
-import { THEN_INDEX } from "./region.ts";
 import { RuntimeInterpreter } from "./runtime-interpreter.ts";
 import { nodesOf, plantRoot, type THandlers, VM } from "./vm.ts";
 
@@ -56,23 +56,24 @@ export const instantiate = (
 ) => {
   // rootFlat은 plantRoot가 준 [STORE, base, ...] - 루트 슬롯은 정의상 전부 외부 데이터 바인딩이라 STORE.
   const vm = new VM(module, handlers, resources, loadedHrefs, leaves, arrayPool, rootFlat, new RuntimeInterpreter());
-  const { store, exprInstancePool, regionPool, branchPool } = vm;
+  const { store, graph, blockPool } = vm;
   // 루트 anchor 주석은 인스턴스 노드의 맨 앞에 선다.
-  const rootRegion = vm.openRootRegion();
+  const rootBlockNode = vm.openRootBlock();
 
-  // build: 트리(regionPool/branch.nodes/shownIndex)만 만든다. 루트 직속 노드는 fragment에 모여
-  // 루트 가지에 담긴다(자식 region 노드는 아직 안 붙음 - 부모 nodes 오염 방지). 그 뒤
-  // attachIf가 루트부터 재귀로 노드를 anchor 뒤에 끼우고 구독을 건다.
-  const built = vm.interpretRoot(compId, rootRegion);
+  // build: 트리(blockPool/branch.nodes/shownIndex)만 만든다. 루트 직속 노드는 fragment에 모여
+  // 루트 가지에 담긴다(자식 블록 노드는 아직 안 붙음 - 부모 nodes 오염 방지). 그 뒤
+  // attachBlock이 루트부터 재귀로 노드를 anchor 뒤에 끼우고 구독을 건다.
+  const built = vm.interpretRoot(compId, rootBlockNode);
   const rootNodes = nodesOf(built);
-  branchPool.entries[rootRegion.branchIndices[THEN_INDEX]].nodes = rootNodes;
+  vm.blockOf(vm.rootBranchBlockNodeOf(rootBlockNode)).nodes = rootNodes;
   // anchor를 루트 노드 앞에 - attach가 anchor.after로 채운다
   const fragment = document.createDocumentFragment();
-  fragment.append(rootRegion.anchor, ...rootNodes);
-  rootRegion.attach(store, exprInstancePool, regionPool, branchPool, rootRegion);
+  fragment.append(vm.blockOf(rootBlockNode).anchor as Comment, ...rootNodes);
+  attachBlock(store, graph, blockPool, rootBlockNode);
+  vm.notifyChangedNodes();
   // fragment 자식 전체(anchor + 붙은 트리)가 이 인스턴스의 루트 노드들(append 시 비워지므로 배열로).
   const nodes = Array.from(fragment.childNodes);
-  return vm.instanceOf(rootRegion, nodes);
+  return vm.instanceOf(rootBlockNode, nodes);
 };
 
 // 상태 저장소(store)는 leaf-store.ts가 정의한다. blueprint가 받는 store가 이것 - 편의상 여기서 재공개한다.

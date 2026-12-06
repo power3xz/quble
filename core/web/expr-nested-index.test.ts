@@ -46,10 +46,20 @@ const handlers: THandlers = {
     const removeAt = ctx.removeAt as (a: unknown, i: number) => void;
     removeAt((ctx.store as Record<string, unknown>).columns, 0);
   },
-  REMOVE_FIRST_CARD: (_d, ctx) => {
+  // 페이로드의 lane(발화할 때의 lane 값)이 가리키는 열의 첫 카드를 지운다.
+  REMOVE_FIRST_CARD: (d, ctx) => {
     const removeAt = ctx.removeAt as (a: unknown, i: number) => void;
     const columns = (ctx.store as Record<string, Record<string, unknown>[]>).columns;
+    removeAt(columns[(d as { lane: number }).lane].cards, 0);
+  },
+  // 첫 열의 첫 카드를 지우고 같은 핸들러에서 카드 x를 끝에 더한다. 지운 카드의 leaf가 빈 자리로 반납돼, 더하는
+  // 카드가 그 leaf를 다시 사용한다.
+  REMOVE_FIRST_CARD_THEN_PUSH: (_d, ctx) => {
+    const removeAt = ctx.removeAt as (a: unknown, i: number) => void;
+    const push = ctx.push as (a: unknown, elem: unknown) => void;
+    const columns = (ctx.store as Record<string, Record<string, unknown>[]>).columns;
     removeAt(columns[0].cards, 0);
+    push(columns[0].cards, { title: "x" });
   },
   REPLACE_COLUMNS: (_d, ctx) => {
     const setArray = ctx.setArray as (a: unknown, elems: unknown[]) => void;
@@ -83,6 +93,7 @@ const instantiate = () => {
     set: (leafIndex: number, v: unknown) => inst.store.set(leafIndex, v),
     removeFirstColumn: () => (host.querySelector(".remove-first-column") as HTMLButtonElement).click(),
     removeFirstCard: () => (host.querySelector(".remove-first-card") as HTMLButtonElement).click(),
+    removeFirstCardThenPush: () => (host.querySelector(".remove-first-card-then-push") as HTMLButtonElement).click(),
     replaceColumns: () => (host.querySelector(".replace-columns") as HTMLButtonElement).click(),
     swapColumns: () => (host.querySelector(".swap-columns") as HTMLButtonElement).click(),
     shrinkFirstColumn: () => (host.querySelector(".shrink-first-column") as HTMLButtonElement).click(),
@@ -127,6 +138,29 @@ test("안쪽 배열의 앞 요소가 제거되면 같은 인덱스가 당겨진 
   assert.equal(card(), "b");
   set(titleLeaf(0, 1), "b2");
   assert.equal(card(), "b2", "당겨진 요소의 leaf 변경이 닿는다");
+});
+
+// 바깥 인덱스가 바뀌면 안쪽 배열도 다른 배열이 된다. 그 뒤의 구조 변경은 새로 읽는 안쪽 배열에서 온다.
+test("바깥 인덱스가 바뀐 뒤 그 안쪽 배열의 앞 요소가 제거되면 같은 인덱스가 당겨진 요소를 읽는다", () => {
+  const { card, set, removeFirstCard } = instantiate();
+  set(LANE, 1);
+  assert.equal(card(), "c");
+  removeFirstCard(); // columns[1].cards = [d]
+  assert.equal(card(), "d");
+  set(titleLeaf(1, 1), "d2");
+  assert.equal(card(), "d2", "당겨진 요소의 leaf 변경이 닿는다");
+});
+
+// 제거와 추가가 한 핸들러에서 일어나 안쪽 배열의 길이는 2 그대로다. 더한 카드 x가 지운 카드의 leaf를 다시 사용한다.
+test("안쪽 배열의 앞 요소를 제거하고 같은 핸들러에서 요소를 더하면 같은 인덱스가 당겨진 요소를 읽는다", () => {
+  const { card, set, removeFirstCardThenPush } = instantiate();
+  removeFirstCardThenPush(); // columns[0].cards = [b, x]
+  assert.equal(card(), "b");
+  set(SEAT, 1);
+  assert.equal(card(), "x", "더한 요소를 읽는다");
+  // x는 지운 카드 a의 leaf(titleLeaf(0, 0))를 다시 사용한다.
+  set(titleLeaf(0, 0), "x2");
+  assert.equal(card(), "x2", "더한 요소의 leaf 변경이 닿는다");
 });
 
 // setArray는 겹치는 앞자리의 요소 leaf에 새 값을 기록한다 - 요소 자리는 그대로라 읽던 leaf에 새 값이 온다.

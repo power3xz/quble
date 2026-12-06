@@ -33,8 +33,8 @@ Quble의 피처 진행 상황을 도메인별로 묶었다. (일상 리팩토링
 ## 템플릿 / 렌더링
 
 - [x] `@for` - 반복. 횟수/스칼라 배열/객체 배열, 중첩, 회차변수/회차 인덱스, 항목 추가/제거/자리 맞바꾸기.
-- [x] `@if` / `@else` - 조건 분기. 클라 region/branch swap + 비활성 가지 lazy build(REACTIVITY.md #8).
-  중첩/형제/else 없는 if, 합성 경계를 넘는 if(RENDER 인라인 재진입으로 자식 if가 부모 region 트리에 합류)까지. (SSR은 분기 평가 후 활성 가지만 렌더.)
+- [x] `@if` / `@else` - 조건 분기. 클라 @if 블록의 가지 블록 swap + 비활성 가지 lazy build(REACTIVITY.md #8).
+  중첩/형제/else 없는 if, 합성 경계를 넘는 if(RENDER 인라인 재진입으로 자식 if가 부모 블록 트리에 합류)까지. (SSR은 분기 평가 후 활성 가지만 렌더.)
 - [ ] `${expr}` - 표현식.
   - [x] `@if` 조건 - 산술/비교/논리/단항, `.length`, JS와 같은 우선순위, bool 강제(SYNTAX #5.2).
   - [x] 텍스트 보간/속성값 - `@if` 조건이 쓰던 평가기/opcode를 그대로 쓴다. 잎 하나는 기존
