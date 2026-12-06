@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { FV_CONST, FV_EXPR, type TExprInputs } from "./decode.ts";
 import { ExprEvaluator } from "./expr-eval.ts";
-import { ExprInstancePool, NODE_CALC, NODE_TERNARY, NOT_SHARED } from "./expr-layer.ts";
+import { EXPR_KIND_CALC, EXPR_KIND_TERNARY, ExprInstancePool, NOT_SHARED } from "./expr-layer.ts";
 import { EXPR_ADD, EXPR_LOAD_INPUT, EXPR_LOAD_VAR, EXPR_MUL, EXPR_SUB } from "./expr-opcode.ts";
 import { createLeafStoreSubject, type LeafStoreSubject } from "./leaf-store.ts";
 import { Pool } from "./pool-allocator.ts";
@@ -295,11 +295,11 @@ const withTernaries = () => {
   };
 };
 
-test("kindOf는 삼항이면 NODE_TERNARY, 아니면 NODE_CALC다", () => {
+test("kindOf는 삼항이면 EXPR_KIND_TERNARY, 아니면 EXPR_KIND_CALC다", () => {
   const { pool, calc, exprCond } = withTernaries();
 
-  assert.equal(pool.kindOf(calc), NODE_CALC);
-  assert.equal(pool.kindOf(exprCond), NODE_TERNARY);
+  assert.equal(pool.kindOf(calc), EXPR_KIND_CALC);
+  assert.equal(pool.kindOf(exprCond), EXPR_KIND_TERNARY);
 });
 
 test("eagerInputCountOf는 계산 식이면 입력 수, 삼항이면 cond가 식일 때만 1이다", () => {

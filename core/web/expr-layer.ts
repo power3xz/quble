@@ -30,9 +30,9 @@ export const NOT_SHARED = -1;
 // 식 인스턴스의 종류(kindOf). 그래프가 종류로 평가하는 방법을 고른다.
 //   - 계산 식: 풀의 evaluate, reevaluate가 평가한다.
 //   - 삼항: 그래프가 cond로 갈래를 고르고, 상수와 잎인 피연산자 값만 operandValue로 꺼낸다.
-export const NODE_CALC = 0;
-export const NODE_TERNARY = 1;
-export type TNodeKind = typeof NODE_CALC | typeof NODE_TERNARY;
+export const EXPR_KIND_CALC = 0;
+export const EXPR_KIND_TERNARY = 1;
+export type TExprKind = typeof EXPR_KIND_CALC | typeof EXPR_KIND_TERNARY;
 
 // 삼항의 입력 자리. 값 입력 간선의 label과 leaf 간선의 자리가 이 자리다.
 export const COND_POSITION = 0;
@@ -95,8 +95,8 @@ export class ExprInstancePool {
     return this.pool.alloc(instance);
   };
 
-  kindOf = (exprInstanceIndex: number): TNodeKind =>
-    this.exprInputsOf(exprInstanceIndex).kind === "ternary" ? NODE_TERNARY : NODE_CALC;
+  kindOf = (exprInstanceIndex: number): TExprKind =>
+    this.exprInputsOf(exprInstanceIndex).kind === "ternary" ? EXPR_KIND_TERNARY : EXPR_KIND_CALC;
 
   // 평가할 때마다 읽는 입력의 수. 그 입력은 자리 0부터 이 수 미만에 있다. 계산 식은 입력 전부이고, 삼항은 cond가 식이면
   // cond 자리 하나다. 삼항의 갈래는 고를 때 연결하므로 들지 않는다.

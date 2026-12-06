@@ -8,11 +8,11 @@ import { test } from "node:test";
 import {
   COND_POSITION,
   ELSE_POSITION,
-  NODE_CALC,
-  NODE_TERNARY,
+  EXPR_KIND_CALC,
+  EXPR_KIND_TERNARY,
   NOT_SHARED,
+  type TExprKind,
   THEN_POSITION,
-  type TNodeKind,
 } from "./expr-layer.ts";
 import {
   EDGE_CHOOSE,
@@ -28,8 +28,8 @@ import { observe, unobserve } from "./test-helpers/observe.ts";
 
 // 가짜 풀이 식 번호(globalExprIndex)마다 내는 것. 모두 생략할 수 있다.
 type TFakeExpr = {
-  // 없으면 NODE_CALC다.
-  kind?: TNodeKind;
+  // 없으면 EXPR_KIND_CALC다.
+  kind?: TExprKind;
   // 평가할 때 돌려줄 값. 테스트가 바꿔 다음에 평가할 때의 값을 정한다.
   value?: unknown;
   // true면 평가할 때 throw한다.
@@ -88,10 +88,10 @@ const graphOf = (fakeExprs: Record<number, TFakeExpr> = {}) => {
       free: (node) => {
         freed.push(node);
       },
-      kindOf: (node) => exprOf(node).kind ?? NODE_CALC,
+      kindOf: (node) => exprOf(node).kind ?? EXPR_KIND_CALC,
       eagerInputCountOf: (node) => {
         const expr = exprOf(node);
-        if (expr.kind === NODE_TERNARY) {
+        if (expr.kind === EXPR_KIND_TERNARY) {
           return expr.inputs?.[COND_POSITION] === undefined ? 0 : 1;
         }
         return expr.inputs?.length ?? 0;
@@ -722,7 +722,7 @@ test("계산 식을 평가할 때 입력 노드를 요청해 그 값을 입력 �
 const TERNARY_EXPR = 9;
 
 test("삼항 노드는 cond가 truthy면 참 갈래만 꺼내고 그 간선만 활성으로 둔다", () => {
-  const { graph, read } = graphOf({ [TERNARY_EXPR]: { kind: NODE_TERNARY, operands: [1, "then", "else"] } });
+  const { graph, read } = graphOf({ [TERNARY_EXPR]: { kind: EXPR_KIND_TERNARY, operands: [1, "then", "else"] } });
   const node = graph.createNode(TERNARY_EXPR, [], SCOPE_UID);
 
   graph.request(node);
@@ -735,7 +735,7 @@ test("삼항 노드는 cond가 truthy면 참 갈래만 꺼내고 그 간선만 �
 
 test("삼항 노드는 cond가 falsy가 되면 거짓 갈래만 꺼내고, 떠난 갈래의 leaf 간선을 지운다", () => {
   // 참 갈래는 leaf 5를 읽는다.
-  const ternary: TFakeExpr = { kind: NODE_TERNARY, operands: [1, "then", "else"], operandLeaves: [-1, 5, -1] };
+  const ternary: TFakeExpr = { kind: EXPR_KIND_TERNARY, operands: [1, "then", "else"], operandLeaves: [-1, 5, -1] };
   const { graph, read } = graphOf({ [TERNARY_EXPR]: ternary });
   const node = graph.createNode(TERNARY_EXPR, [], SCOPE_UID);
   graph.request(node);
@@ -756,7 +756,7 @@ test("삼항 노드는 cond가 falsy가 되면 거짓 갈래만 꺼내고, 떠�
 test("삼항 노드는 leaf 간선을 건 피연산자를 다시 꺼낼 때 그 leafIndex로 store 값을 읽는다", () => {
   // 참 갈래는 leaf 5를 읽는다. 처음 고를 때는 풀이 피연산자에서 leafIndex와 값을 꺼내 leaf 간선을 걸고, 다시 평가할
   // 때는 풀에 피연산자를 묻지 않고 걸어 둔 leafIndex로 store에서 읽는다.
-  const ternary: TFakeExpr = { kind: NODE_TERNARY, operands: [1, "then", "else"], operandLeaves: [-1, 5, -1] };
+  const ternary: TFakeExpr = { kind: EXPR_KIND_TERNARY, operands: [1, "then", "else"], operandLeaves: [-1, 5, -1] };
   const { graph, read, leafReads, leafValues } = graphOf({ [TERNARY_EXPR]: ternary });
   const node = graph.createNode(TERNARY_EXPR, [], SCOPE_UID);
   graph.request(node);
@@ -776,7 +776,7 @@ test("삼항 노드는 고른 갈래의 식만 입력 노드로 연결해 평가
   const { graph, evaluated } = graphOf({
     1: { value: "then" },
     2: { value: "else" },
-    [TERNARY_EXPR]: { kind: NODE_TERNARY, operands: [true], inputs: [undefined, 1, 2] },
+    [TERNARY_EXPR]: { kind: EXPR_KIND_TERNARY, operands: [true], inputs: [undefined, 1, 2] },
   });
   const node = graph.createNode(TERNARY_EXPR, [], SCOPE_UID);
   assert.equal(graph.incomingOf(node, EDGE_INPUT), undefined, "갈래는 고를 때 연결한다");
@@ -792,7 +792,7 @@ test("삼항 노드는 고른 갈래의 식만 입력 노드로 연결해 평가
 test("삼항 노드가 고른 갈래의 식을 평가하다 throw하면 연결을 지워 그 입력 노드를 반납한다", () => {
   const { graph, freed } = graphOf({
     1: { throws: true },
-    [TERNARY_EXPR]: { kind: NODE_TERNARY, operands: [true], inputs: [undefined, 1, undefined] },
+    [TERNARY_EXPR]: { kind: EXPR_KIND_TERNARY, operands: [true], inputs: [undefined, 1, undefined] },
   });
   const node = graph.createNode(TERNARY_EXPR, [], SCOPE_UID);
 

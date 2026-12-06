@@ -10,10 +10,10 @@ import {
   COND_POSITION,
   ELSE_POSITION,
   type ExprInstancePool,
-  NODE_TERNARY,
+  EXPR_KIND_TERNARY as NODE_TERNARY,
   NOT_SHARED,
   THEN_POSITION,
-  type TNodeKind,
+  type TExprKind as TNodeKind,
 } from "./expr-layer.ts";
 import type { LeafStoreSubject } from "./leaf-store.ts";
 import type { TScope } from "./scope.ts";
@@ -100,7 +100,7 @@ export class RuntimeGraph {
   private changedLeafPositions: number[] = [];
   // markLeafChanged가 낡음 표시를 켠 노드. evaluateMarked가 평가하고 비운다. 배열을 만들지 않고 비우며 재사용한다.
   private marked: number[] = [];
-  // 노드 번호로 인덱싱한다. 노드 종류(NODE_CALC, NODE_TERNARY)다. createNode가 기록한다.
+  // 노드 번호로 인덱싱한다. 노드 종류(식 종류 EXPR_KIND_CALC, EXPR_KIND_TERNARY)다. createNode가 기록한다.
   private kinds: TNodeKind[] = [];
   // 블록 노드의 조건. 블록 노드 번호로 인덱싱하고, 그 블록 노드와 조상 중 고르기 간선이나 group 간선이 들어오는
   // 가장 가까운 블록 노드 번호를 담는다. 그런 블록 노드가 없으면 undefined다. 블록 노드가 평가 대상인지는 이 블록
