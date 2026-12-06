@@ -861,7 +861,7 @@ export class RuntimeInterpreter {
   };
 
   // IF_EXPR opcode 처리 - 연산자가 붙은 조건(BYTECODE.md #5.2). 식의 결과를 담을 파생 칸을 하나
-  // 잡고, 식이 읽는 칸들을 구독해 하나라도 바뀌면 다시 평가해 그 칸에 넣는다. 분기는 그 칸 하나만
+  // 잡고, 식이 읽는 칸 중 하나라도 바뀌면 그래프가 다시 평가해 그 칸에 넣는다. 분기는 그 칸 하나만
   // 보므로 그 뒤는 IF와 같다.
   runIfExpr = (
     vm: VM,
@@ -876,10 +876,10 @@ export class RuntimeInterpreter {
   ): number => {
     const localExprIndex = vm.code[pc++];
     const globalExprIndex = vm.globalExprIndexOf(compId, localExprIndex);
-    // 식이 읽는 칸이 바뀌면 식을 다시 평가한 값을 구독 층이 결과 leaf(condLeafIndex)에 write한다. 그 값이 바뀌면
+    // 식이 읽는 칸이 바뀌면 그래프가 식을 다시 평가해 결과 leaf(condLeafIndex)에 write한다. 그 값이 바뀌면
     // 아래 buildIfBlock이 건 통지 구독이 불려 가지를 바꾼다 - 두 단계인 이유는 감시 칸과 조건 칸이 다르기
-    // 때문이다. 파생 구독은 부모 가지에 실어 생애를 함께 한다. 결과 leaf는 식의 첫 값으로 잡으므로 식을 센
-    // 뒤에 만들어 연결한다.
+    // 때문이다. 식 노드는 부모 가지 블록이 observer 간선으로 붙들어 생애를 함께 한다. 결과 leaf는 식의 첫 값으로
+    // 잡으므로 식을 평가한 뒤에 만들어 연결한다.
     const { exprInstanceIndex, value } = vm.addExprInstance(
       globalExprIndex,
       argumentSourcePairs,

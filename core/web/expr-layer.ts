@@ -69,9 +69,9 @@ export class ExprInstancePool {
 
   // 식 인스턴스를 만든다. 평가하지도 연결하지도 않는다 - 그래프가 노드로 더하고 입력을 연결한다(그래프의 createNode).
   //
-  // cache는 건너뛸 부분식이 생길 수 있거나(mightSkip) READ_LEAF가 있는(hasIndexAccess) 계산 식만 둔다. READ_LEAF가
-  // 있어도 주소가 잎 하나면(#A ReadLeaf, nums[pivot]) 건너뛸 것이 없는데, 구독을 옮기는 runPartial로 평가하려고 cache를
-  // 둔다. 둘 다 없는 식(row.price - #R)과 삼항, trigger가 MAX_TRIGGERS개를 넘는 계산 식은 처음부터 평가한다. 같은
+  // cache는 건너뛸 부분식이 생길 수 있거나(mightSkip) READ_LEAF나 ELEM_AT이 있는(hasIndexAccess) 계산 식만 둔다.
+  // READ_LEAF가 있어도 주소가 잎 하나면(#A ReadLeaf, nums[pivot]) 건너뛸 것이 없는데, 읽은 leaf가 바뀐 자리를 돌려주는
+  // runPartial로 평가하려고 cache를 둔다. 둘 다 없는 식(row.price - #R)과 삼항, trigger가 MAX_TRIGGERS개를 넘는 계산 식은 처음부터 평가한다. 같은
   // flush에서 읽는 leaf 여럿이 바뀌어도 flush가 인스턴스당 한 번만 평가하므로 한 번이면 된다. 삼항은 평가기를 거치지
   // 않아(그래프의 chooseBranch) 표를 보지 않는다.
   create = (globalExprIndex: number, pairs: TScope, scopeUid: number): number => {

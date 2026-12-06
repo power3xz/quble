@@ -161,8 +161,8 @@ export class ExprEvaluator {
   //   - 연산 결과는 cache[table.opInstrPosToCacheIndex[연산 위치]]에 써 둔다. 다음에 건너뛸 때 이 값을 쓴다.
   //     cache가 없는 식(cache가 null)은 쓰지 않는다.
   //   - reads가 있으면 store 칸을 읽을 때마다 leafIndex와 읽은 명령의 위치를 이어 붙인다. a + b에서
-  //     a, b가 칸 20, 21이면 [20, 0, 21, 3]. 식 층이 읽은 leaf를 구독하고, 다시 평가한 뒤 읽은 leaf가 바뀌었으면
-  //     구독을 옮기는 데 쓴다.
+  //     a, b가 칸 20, 21이면 [20, 0, 21, 3]. 그래프가 읽은 leaf로 leaf 간선을 걸고, 다시 평가한 뒤 읽은 leaf가
+  //     바뀌었으면 leaf 간선을 옮기는 데 쓴다(rereadLeaves).
   //   - inputValues[i]는 식의 inputs[i]번 입력 식의 값이다. 식 층이 평가하기 전에 모아 넘기고, LOAD_INPUT i가
   //     그 값을 올린다. store 칸을 읽지 않아 reads에 넣지 않는다.
   runExpr = (

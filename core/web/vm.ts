@@ -1190,9 +1190,10 @@ export class VM {
     if (info.sizeLeafIndex !== null) {
       this.store.set(info.sizeLeafIndex, info.elemStartLeafIndices.length);
     }
-    // 인덱스 접근 식(`${rows[cursor].title}`)은 배열 필드 leaf를 구독한다. 요소가 당겨져 같은 인덱스가 다른
-    // 요소를 가리키게 됐지만, 그 leaf의 값(arrayInfoIndex)은 그대로라 set으로는 구독 함수가 호출되지 않는다.
-    // 호출되면 식을 다시 평가해 ELEM_AT이 지금 목록에서 요소를 찾고, READ_LEAF 구독도 그 요소의 leaf에 다시 건다.
+    // 인덱스 접근 식(`${rows[cursor].title}`)은 배열 필드 leaf로 가는 leaf 간선이 있다. 요소가 당겨져 같은 인덱스가
+    // 다른 요소를 가리키게 됐지만, 그 leaf의 값(arrayInfoIndex)은 그대로라 set으로는 통지 전 단계가 그 식을 표시하지
+    // 않는다. 통지하면 식을 다시 평가해 ELEM_AT이 지금 목록에서 요소를 찾고, READ_LEAF의 leaf 간선도 그 요소의 leaf로
+    // 옮긴다.
     this.store.notify(array[NODE_BASE]);
   };
 
@@ -1557,7 +1558,8 @@ export class VM {
   };
 
   // 식 인스턴스의 결과를 담을 leaf를 돌려준다. 처음이면 잡아 첫 값을 넣고, 인스턴스가 돌려준 값이 그 leaf에 쓰이도록
-  // 연결한다. 이미 있으면(공유한 인스턴스) 그 leaf를 그대로 돌려준다. 결과 leaf는 인스턴스를 든 가지가 모두 없어질 때 반납된다(freeBranchTree). 보간 식과 IF_EXPR 조건이 함께 쓴다.
+  // 연결한다. 이미 있으면(공유한 인스턴스) 그 leaf를 그대로 돌려준다. 결과 leaf는 그래프가 식 노드를 반납할 때
+  // 함께 반납된다(freeIfUnheld). 보간 식과 IF_EXPR 조건이 함께 쓴다.
   allocResultLeaf = (exprInstanceIndex: number, value: unknown): number => {
     const sharedResultLeafIndex = this.exprInstancePool.resultLeafOf(exprInstanceIndex);
     if (sharedResultLeafIndex !== undefined) {
@@ -1571,9 +1573,9 @@ export class VM {
   // bindVar의 식 버전 - 연산자가 붙은 값(TEXT_EXPR/ATTR_*_EXPR)을 평가해 현재 값을 주고, 식이
   // 읽는 칸이 바뀌면 다시 평가한 값을 update에 넘긴다.
   //
-  // 식의 결과를 담을 leaf를 잡아 그 leaf를 통지 구독한다 - 식이 바뀌면 파생 구독이 그 leaf에 쓰고, 값이
-  // 달라졌을 때만 통지 구독인 update가 DOM을 쓴다. 결과 leaf는 식 인스턴스를 든 가지가 없어질 때
-  // 반납된다(freeBranchTree).
+  // 식의 결과를 담을 leaf를 잡아 그 leaf를 통지 구독한다 - 식이 바뀌면 그래프가 다시 평가해 그 leaf에 쓰고, 값이
+  // 달라졌을 때만 통지 구독인 update가 DOM을 쓴다. 결과 leaf는 그래프가 식 노드를 반납할 때 함께
+  // 반납된다(freeIfUnheld).
   bindExpr = (
     globalExprIndex: number,
     update: (v: unknown) => void,

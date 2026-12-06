@@ -1,4 +1,4 @@
-// store의 write - leaf에 값만 쓴다. set은 write에 파생 구독과 통지 구독을 트리거하는 과정이 붙은 상위 함수다.
+// store의 write - leaf에 값만 쓴다. set은 write에 통지 전 단계와 통지 구독을 트리거하는 과정이 붙은 상위 함수다.
 //
 // 규칙: write 뒤 get은 새 값을 읽는다. 통지 구독을 부르지 않고, batch 안에서도 통지 모음에 leaf를 넣지
 // 않는다. 모으는 일은 write를 부른 쪽이 한다.
