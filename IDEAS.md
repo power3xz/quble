@@ -100,9 +100,9 @@ React.lazy/Suspense와 맞아떨어진다는 관찰에서 출발.
 네트워크로 도착한다 - **lazyBuild가 동기에서 async로 바뀌는 게 본질**이다.
 
 **구현 골격 (새 opcode `LAZY_RENDER <chunkRef> <args...>`):** RENDER와 거의 같되 chunkRef가
-컴포넌트 id가 아니라 별도 청크 식별자(URL/해시/청크 인덱스). 핸들러는 (1) region/anchor를 깔아
+컴포넌트 id가 아니라 별도 청크 식별자(URL/해시/청크 인덱스). 핸들러는 (1) 블록/anchor를 깔아
 자리를 확보하고(동기 - 컴포넌트 도착 전에도 DOM 자리/swap 경계가 필요. Suspense fallback 자리)
-(2) branch는 built=false, `lazyBuild = async () => { const chunk = await loadChunk(chunkRef);
+(2) 가지 블록은 built=false, `lazyBuild = async () => { const chunk = await loadChunk(chunkRef);
 interpret(chunk.code, paths, ...) }` (3) 활성화 트리거를 건다. activateBranch/lazyBuild가 async가 된다.
 
 **조건부 로드는 `@if` 조합으로 공짜.** `LAZY_RENDER`가 비활성 가지에 있으면 그 가지가 켜질
