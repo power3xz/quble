@@ -906,7 +906,7 @@ export class VM {
   blockOf = (blockNode: number): TBlock => this.blockPool.entries[blockNode];
 
   // @for 블록에 빈 회차 가지 블록을 더하고 그 블록 노드를 돌려준다. 노드와 구독은 호출자가 build해 담는다.
-  // countNode는 개수 @for의 행 수 식 노드다 - 회차 블록 노드로 회차 번호를 label로 한 묶음 간선을 건다. 배열 @for와
+  // countNode는 개수 @for의 행 수 식 노드다 - 회차 블록 노드로 회차 번호를 label로 한 group 간선을 건다. 배열 @for와
   // 본문에 식이 없는 개수 @for는 NO_EDGE_START다.
   appendIteration = (forBlockNode: number, countNode: number): number =>
     appendIterationBlock(this.blockPool, this.graph, forBlockNode, countNode);

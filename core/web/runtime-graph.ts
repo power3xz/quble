@@ -3,7 +3,7 @@
 // outgoing 목록을 두고, 목록에는 [상대 노드, label]을 나란히 담는다. 간선 종류마다 시작점과 끝점의 노드 종류가 정해져
 // 있어(간선 상수 주석), 종류별 목록은 한 번호 공간으로만 인덱싱된다.
 //
-// label은 간선에 붙은 숫자이고 그 뜻은 간선 종류가 정한다. 고르기 간선과 묶음 간선의 label은 request가 시작점
+// label은 간선에 붙은 숫자이고 그 뜻은 간선 종류가 정한다. 고르기 간선과 group 간선의 label은 request가 시작점
 // 노드의 값과 비교해, 끝점이 평가 대상인지 정한다.
 
 import {
@@ -47,7 +47,7 @@ type TLeafReader = Pick<LeafStoreSubject, "get">;
 export const EDGE_CHOOSE = 0;
 // 값 입력 간선. 식 노드 -> 식 노드. label은 끝점 식에서 이 입력이 들어가는 입력 자리다.
 export const EDGE_INPUT = 1;
-// 묶음 간선. 식 노드 -> 블록 노드. 시작점은 개수 @for의 행 수 식이고 끝점은 행 블록 노드, label은 행 번호 k다. flush의
+// group 간선. 식 노드 -> 블록 노드. 시작점은 개수 @for의 행 수 식이고 끝점은 행 블록 노드, label은 행 번호 k다. flush의
 // pull은 k < 행 수일 때만 그 행 블록 노드가 observe하는 노드를 평가한다.
 export const EDGE_GROUP = 2;
 // observer 간선. 블록 노드 -> 식 노드. 블록이 식의 값을 그래프 밖(DOM, 가지 전환)에서 사용한다는 뜻이다. label은 늘 0이다.
@@ -194,7 +194,7 @@ export class RuntimeGraph {
   };
 
   // 블록 노드를 지운다. observe하던 노드로 가는 observer 간선을 모두 지워, 다른 observer도 값 입력으로 읽는 노드도
-  // 없는 노드를 반납한다. 블록 노드로 들어오는 고르기, 묶음, own 간선도 지운다. 자식 블록 노드는 호출자가 먼저 지운다.
+  // 없는 노드를 반납한다. 블록 노드로 들어오는 고르기, group, own 간선도 지운다. 자식 블록 노드는 호출자가 먼저 지운다.
   // 번호를 재사용하는 블록 노드가 옛 조건을 따르지 않게 conditionOf도 지운다.
   removeBlockNode = (blockNode: number): void => {
     // removeEdge가 이 목록에서 간선을 하나씩 빼므로, 지울 때마다 목록을 다시 읽어 끝 간선부터 지운다.
@@ -342,7 +342,7 @@ export class RuntimeGraph {
 
   outgoingOf = (node: number, kind: TEdgeKind): readonly number[] | undefined => this.outgoing[kind][node];
 
-  // 노드의 값이 낡아 다시 세야 하는가. 노드 번호를 반납하기 전에 clearStale로 지워, 번호를 재사용한 노드가 옛 표시를
+  // 노드의 값이 낡아 다시 평가해야 하는가. 노드 번호를 반납하기 전에 clearStale로 지워, 번호를 재사용한 노드가 옛 표시를
   // 물려받지 않게 한다.
   isStale = (node: number): boolean => this.stale[node] === true;
 
@@ -636,7 +636,7 @@ export class RuntimeGraph {
     return false;
   };
 
-  // incoming은 묶음 간선의 [행 수 노드, 행 번호 k, ...]다. k < 행 수일 때 맞는다.
+  // incoming은 group 간선의 [행 수 노드, 행 번호 k, ...]다. k < 행 수일 때 맞는다.
   private someRowInCount = (incoming: readonly number[] | undefined): boolean => {
     if (incoming === undefined) {
       return false;

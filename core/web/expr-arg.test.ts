@@ -1,6 +1,6 @@
 // 합성 인자로 넘긴 식(`Total(total={price * qty} /)`) - 부모가 식 인스턴스를 만들어 결과 leaf를 자식에 넘긴다.
 // 자식이 그 값을 텍스트로 읽을 때와 자식의 식(`total + 1`, `@if (total > limit)`) 안에서 읽을 때 모두 부모 입력이 바뀌면
-// 따라와야 한다. 뒤쪽은 부모 식과 자식 식 사이에 그래프 간선이 없어 flush가 결과 leaf를 읽는 식도 세야 한다.
+// 따라와야 한다. 뒤쪽은 부모 식과 자식 식 사이에 그래프 간선이 없어 flush가 결과 leaf를 읽는 식도 평가해야 한다.
 
 import assert from "node:assert/strict";
 import { test } from "node:test";

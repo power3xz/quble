@@ -692,7 +692,7 @@ export class ResumeInterpreter {
 
     const stacks = snapshotStacks(walkStacks);
 
-    // 배열 @for의 회차는 묶음 간선이 없다(runtime-interpreter.ts reactiveArrayFor와 같다).
+    // 배열 @for의 회차는 group 간선이 없다(runtime-interpreter.ts reactiveArrayFor와 같다).
     const resumeIteration = (i: number) => {
       const newBranchBlockNode = vm.appendIteration(forBlockNode, NO_EDGE_START);
       const indexLeaf = info.indexLeafIndices[i];

@@ -191,7 +191,7 @@ test("시작점과 끝점이 같은 간선이 둘이면 label이 같은 간선�
 });
 
 test("종류가 다른 간선은 목록이 따로라, 양 끝과 label이 같아도 지우는 종류의 간선만 빠진다", () => {
-  // 묶음 간선의 label 0은 개수 @for의 행 0이고, 값 입력 간선의 label 0은 입력 자리 0이다. 숫자가 같아도 다른 간선이다.
+  // group 간선의 label 0은 개수 @for의 행 0이고, 값 입력 간선의 label 0은 입력 자리 0이다. 숫자가 같아도 다른 간선이다.
   const { graph } = graphOf();
   graph.addEdge(0, 1, EDGE_GROUP, 0);
   graph.addEdge(0, 1, EDGE_INPUT, 0);
@@ -201,7 +201,7 @@ test("종류가 다른 간선은 목록이 따로라, 양 끝과 label이 같아
 
   graph.removeEdge(0, 1, EDGE_INPUT, 0);
 
-  assert.deepEqual(graph.incomingOf(1, EDGE_GROUP), [0, 0], "묶음 간선은 남는다");
+  assert.deepEqual(graph.incomingOf(1, EDGE_GROUP), [0, 0], "group 간선은 남는다");
   assert.deepEqual(graph.outgoingOf(0, EDGE_GROUP), [1, 0]);
   assert.equal(graph.incomingOf(1, EDGE_INPUT), undefined);
   assert.equal(graph.outgoingOf(0, EDGE_INPUT), undefined);
@@ -344,7 +344,7 @@ test("활성이 아닌 값 입력 간선으로는 낡음 표시를 올리지 않
   assert.equal(graph.isStale(1), false);
 });
 
-test("고르기 간선과 묶음 간선으로는 낡음 표시를 올리지 않는다", () => {
+test("고르기 간선과 group 간선으로는 낡음 표시를 올리지 않는다", () => {
   const { graph } = graphOf();
   graph.addEdge(0, 1, EDGE_CHOOSE, LABEL_THEN);
   graph.addEdge(0, 2, EDGE_GROUP, 0);
@@ -803,7 +803,7 @@ test("삼항 노드가 고른 갈래의 식을 평가하다 throw하면 연결�
 });
 
 // 평가 대상 - 노드를 observe하는 블록 노드 중 하나라도 평가 대상이어야 평가한다. 블록 노드는 들어오는 고르기 간선과
-// 묶음 간선의 시작점 값으로 정하고, 그 간선이 없으면 부모 블록 노드를 따른다. 테스트는 observer 간선을 addEdge로만
+// group 간선의 시작점 값으로 정하고, 그 간선이 없으면 부모 블록 노드를 따른다. 테스트는 observer 간선을 addEdge로만
 // 걸어, 걸 때 평가하지 않게 한다.
 test("고르기 간선의 시작점을 먼저 평가하고, 그 값이 label과 맞으면 그 블록 노드가 observe하는 노드를 평가한다", () => {
   // `@if (c) { ${x} }` - root 블록 노드가 c(0)를 observe하고, [c] --(then)--> [then 블록 노드] --observer--> [x(1)].
@@ -841,7 +841,7 @@ test("겹친 @if에서 바깥 조건이 고르지 않으면 안쪽 조건의 낡
   assert.equal(graph.isStale(2), true);
 });
 
-test("묶음 간선은 행 번호가 행 수보다 작을 때만 그 행 블록 노드가 observe하는 노드를 평가한다", () => {
+test("group 간선은 행 번호가 행 수보다 작을 때만 그 행 블록 노드가 observe하는 노드를 평가한다", () => {
   // 개수 @for - root 블록 노드가 행 수 노드(0)를 observe하고 그 값이 2다. 행 1 블록 노드가 노드 1을, 행 2 블록
   // 노드가 노드 2를 observe한다. 노드 1은 평가하고, 노드 2는 평가하지 않는다.
   const { graph, evaluated } = graphOf({ 1: { value: "row1" }, 2: { value: "row2" } });
@@ -862,7 +862,7 @@ test("묶음 간선은 행 번호가 행 수보다 작을 때만 그 행 블록 
   assert.deepEqual(evaluated, [1]);
 });
 
-test("고르기 간선도 묶음 간선도 없는 블록 노드는 부모 블록 노드를 따른다", () => {
+test("고르기 간선도 group 간선도 없는 블록 노드는 부모 블록 노드를 따른다", () => {
   // `@if (c) { @for (row of rows) { ${x} } }` - 배열 @for의 행 블록 노드는 그 간선이 없다. root 블록 노드가 c(0)를,
   // 행 블록 노드가 x(1)를 observe한다. c가 false면 평가하지 않고, true가 되면 평가한다.
   const { graph, evaluated } = graphOf({ 1: { value: "x" } });
@@ -939,7 +939,7 @@ test("observe하는 블록 노드 중 하나라도 평가 대상이면 평가한
   assert.deepEqual(evaluated, [1]);
 });
 
-test("removeBlockNode는 observe하던 노드를 다른 observer가 없을 때만 반납하고, 블록 노드로 들어오는 고르기, 묶음, own 간선도 지운다", () => {
+test("removeBlockNode는 observe하던 노드를 다른 observer가 없을 때만 반납하고, 블록 노드로 들어오는 고르기, group, own 간선도 지운다", () => {
   // root 블록 노드가 c(0)를 observe하고, then 블록 노드와 행 블록 노드가 함께 x(1)를 observe한다.
   const { graph, freed } = graphOf();
   graph.addEdge(ROOT_BLOCK_NODE, 0, EDGE_OBSERVE, 0);

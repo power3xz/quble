@@ -11,7 +11,7 @@ import {
 import type { TScopeParentPool } from "./scope-uid.ts";
 
 // 블록 - 노드가 붙었다/떼였다 하는 단위. 블록은 런타임 그래프의 블록 노드이고, 블록 풀의 자리 번호가 곧 블록 노드
-// 번호다. 그래프는 블록끼리의 소유 트리(own 간선), 블록을 고르는 조건(고르기, 묶음 간선), 블록이 observe하는 식
+// 번호다. 그래프는 블록끼리의 소유 트리(own 간선), 블록을 고르는 조건(고르기, group 간선), 블록이 observe하는 식
 // 노드(observer 간선)를 들고, 이 파일은 그래프가 모르는 DOM 쪽 - 노드, 앵커, 통지 구독 - 을 블록 풀에 든다.
 //
 //   가지 블록 --own--> @if 블록 --own--> [then 가지 블록, else 가지 블록]  (shownIndex 하나만 attach)
@@ -73,7 +73,7 @@ export type TBlock = {
   shownIndex: number;
 };
 
-// 고르기 간선이나 묶음 간선의 시작점(조건 식 노드, 행 수 식 노드)이 없다는 뜻. 식 노드 번호는 0 이상이라 겹치지 않는다.
+// 고르기 간선이나 group 간선의 시작점(조건 식 노드, 행 수 식 노드)이 없다는 뜻. 식 노드 번호는 0 이상이라 겹치지 않는다.
 // 조건이 식이 아닌 @if(IF)와 본문에 식이 없는 개수 @for(FOR_COUNT_VAR)다(BYTECODE.md #5.2).
 export const NO_EDGE_START = -1;
 
@@ -362,7 +362,7 @@ export const appendForBlock = (
 ): number => appendBlock(blockPool, graph, BLOCK_FOR, parentBlockNode, anchor);
 
 // @for 블록에 회차 가지 블록 하나를 더하고 그 블록 노드를 돌려준다. 행 수 식 노드(countNode)가 있으면(개수 @for)
-// 회차 번호 k를 label로 묶음 간선을 건다. 배열 @for는 NO_EDGE_START라 간선이 없고, 회차는 own 간선으로 부모를 따른다.
+// 회차 번호 k를 label로 group 간선을 건다. 배열 @for는 NO_EDGE_START라 간선이 없고, 회차는 own 간선으로 부모를 따른다.
 export const appendIterationBlock = (
   blockPool: Pool<TBlock>,
   graph: TBlockGraph,

@@ -82,7 +82,7 @@ export class RuntimeInterpreter {
   // 루트부터 일괄 attach할 때 이 @for 블록도 자식 블록 재귀로 붙는다 - @if 자식과 동일).
   // count leaf 구독이 꼬리 회차를 늘리고(build+attach) 줄인다(truncate).
   //
-  // countNode는 행 수 식 노드(FOR_COUNT_EXPR)다. 회차 i 가지 블록 노드로 label i인 묶음 간선을 건다.
+  // countNode는 행 수 식 노드(FOR_COUNT_EXPR)다. 회차 i 가지 블록 노드로 label i인 group 간선을 건다.
   // FOR_COUNT_VAR면 본문에 식이 없어 NO_EDGE_START다.
   reactiveCountFor = (
     vm: VM,
@@ -177,7 +177,7 @@ export class RuntimeInterpreter {
     // array-for는 슬롯 2칸 - [STORE, 요소 base], [STORE, 인덱스 leaf] 순. 요소 슬롯은 몸체가 요소 필드를,
     // 인덱스 슬롯은 몸체 ${i}가 읽는다. 인덱스 leaf는 발화 시 $n으로도 해소되게 loopIndexStack에
     // (STORE, 인덱스 leaf)로 실어 물려준다. 슬롯 번호 = props + 바깥 슬롯 뒤.
-    // 배열 @for의 회차 가지 블록은 묶음 간선이 없어 own 간선으로 부모 가지 블록을 따른다 - 부모가 @if 가지면 그
+    // 배열 @for의 회차 가지 블록은 group 간선이 없어 own 간선으로 부모 가지 블록을 따른다 - 부모가 @if 가지면 그
     // 조건이 false일 때 회차의 식 노드도 평가하지 않는다.
     const addIterationBranch = (i: number) => {
       const newBranchBlockNode = vm.appendIteration(forBlockNode, NO_EDGE_START);

@@ -96,7 +96,7 @@ test("label else인 고르기 간선의 시작점이 true가 되면 끝점 가�
   assert.equal(store.get(body.resultLeaf), 10);
 });
 
-test("label이 행 k인 묶음 간선은 k < 시작점의 값일 때만 끝점 회차 블록이 observe하는 식을 평가한다", () => {
+test("label이 행 k인 group 간선은 k < 시작점의 값일 때만 끝점 회차 블록이 observe하는 식을 평가한다", () => {
   const ROW_COUNT_LEAF = 0;
   const VALUE_LEAF = 1;
   const { store, graph, make } = setup([3, 1]);
