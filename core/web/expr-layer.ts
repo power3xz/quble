@@ -10,7 +10,7 @@ import { Pool } from "./pool-allocator.ts";
 import type { TScope } from "./scope.ts";
 import { ancestorScopeUid, type TScopeParentPool } from "./scope-uid.ts";
 
-export type TExprInstance = {
+type TExprInstance = {
   globalExprIndex: number;
   pairs: TScope;
   // 건너뛸 부분식이 있거나 READ_LEAF가 있는 계산 식만 갖는다(create). 나머지는 cache가 null이다.

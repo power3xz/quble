@@ -33,7 +33,7 @@ import type { TScopeParentPool } from "./scope-uid.ts";
 
 // leaf-store.ts가 export하는 LeafStoreSubject와 동일 계약을 여기서 다시 정의한다(순환 import
 // 회피). leafIndex가 유일한 접근 축 - path/leafOf는 진입점 plant로 없어졌다.
-export type Store = {
+type Store = {
   get: (leafIndex: number) => unknown;
   set: (leafIndex: number, value: unknown) => void;
   free: (start: number, size: number) => void;
