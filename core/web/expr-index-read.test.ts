@@ -1,6 +1,6 @@
 // 인덱스 접근은 주소 식(`rows[pivot]`)과 값 읽기 식(주소에 필드 거리를 더해 그 leaf를 읽는 식)으로 나뉘고, 감싼 식은
 // 값 읽기 식을 입력으로 읽는다. `@for` 안에서 바깥 배열을 인덱스로 읽으면 두 식은 root scope에 하나씩만 생겨 모든 행이
-// 함께 사용한다. 인덱스가 바뀌어 읽는 leaf가 달라지면 값 읽기 식 하나만 구독을 옮긴다.
+// 함께 사용한다. 인덱스가 바뀌어 읽는 leaf가 달라지면 값 읽기 식 하나만 leaf 간선을 옮긴다.
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -17,7 +17,7 @@ type TCtx = {
 const priceLeaf = (i: number) => 2 + i;
 
 // 픽스처 index_read_in_for를 rows 셋으로 그린다. apply(act)는 APPLY 핸들러 안에서 act를 실행한다.
-// subscriberCount(leafIndex)는 그 leaf를 파생 구독한 식 인스턴스 수다.
+// leafReaderCount(leafIndex)는 그 leaf를 leaf 간선으로 읽는 식 노드 수다.
 const render = () => {
   let act: (ctx: TCtx) => void = () => {};
   const inst = compile(buildFixture("index_read_in_for"))(0)(
@@ -29,7 +29,7 @@ const render = () => {
     texts: () => [...host.querySelectorAll(".v")].map((el) => el.textContent),
     liveExprInstances: () => inst.exprInstances.entries.length - inst.exprInstances.free.length,
     cachedExprInstances: () => inst.exprInstances.entries.filter((entry) => entry.cache !== null).length,
-    subscriberCount: (leafIndex: number) => {
+    leafReaderCount: (leafIndex: number) => {
       const slot = inst.runtimeGraph.leafReadersOf(leafIndex);
       return slot === undefined ? 0 : typeof slot === "number" ? 1 : slot.size;
     },
@@ -59,16 +59,16 @@ test("pivot이 바뀌면 모든 행이 새 요소의 값으로 다시 평가한�
   assert.deepEqual(texts(), ["-20", "-10", "0"]);
 });
 
-test("pivot이 바뀌면 값 읽기 식이 옛 요소의 leaf 구독을 풀고 새 요소의 leaf에 건다", () => {
-  const { subscriberCount, apply } = render();
-  // 요소 0의 price는 행 0의 감싼 식(row.price)과 값 읽기 식이 구독한다.
-  assert.equal(subscriberCount(priceLeaf(0)), 2);
-  assert.equal(subscriberCount(priceLeaf(2)), 1);
+test("pivot이 바뀌면 값 읽기 식이 옛 요소의 leaf 간선을 지우고 새 요소의 leaf에 건다", () => {
+  const { leafReaderCount, apply } = render();
+  // 요소 0의 price는 행 0의 감싼 식(row.price)과 값 읽기 식이 읽는다.
+  assert.equal(leafReaderCount(priceLeaf(0)), 2);
+  assert.equal(leafReaderCount(priceLeaf(2)), 1);
 
   apply((ctx) => ctx.set(ctx.props.pivot, 2));
 
-  assert.equal(subscriberCount(priceLeaf(0)), 1, "값 읽기 식이 요소 0의 구독을 푼다");
-  assert.equal(subscriberCount(priceLeaf(2)), 2, "값 읽기 식이 요소 2에 건다");
+  assert.equal(leafReaderCount(priceLeaf(0)), 1, "값 읽기 식이 요소 0의 leaf 간선을 지운다");
+  assert.equal(leafReaderCount(priceLeaf(2)), 2, "값 읽기 식이 요소 2에 건다");
 });
 
 test("pivot이 가리키는 요소의 값이 바뀌면 모든 행이 따라온다", () => {
