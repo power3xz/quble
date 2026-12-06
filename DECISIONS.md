@@ -148,7 +148,7 @@ React `key` / Svelte `(id)`에 해당하는 것. `@for`에 항목마다 안정�
 미결로 남아 있었다. 도입하지 않는다.
 
 **필요 없는 이유 - 항목 정체를 이미 leafIndex가 짚는다.** `arrayInfo`가 요소별로 두 배열을
-나란히 든다(`core/web/region.ts`):
+나란히 든다(`core/web/array-info.ts`):
 
 - `elemStartLeafIndices[i]` - i번째 요소의 값이 사는 store 칸의 시작
 - `indexLeafIndices[i]` - i번째 요소의 **회차 번호를 담은 칸**
@@ -248,8 +248,10 @@ React `key` / Svelte `(id)`에 해당하는 것. `@for`에 항목마다 안정�
 - **식 바이트나 `pairs`를 비교해 같은 인스턴스를 찾기** - 자리마다 비교 비용이 든다. 같은지는
   컴파일러가 `expr_index`로 이미 알려 준다.
 
-`scopeUid`는 단조 증가 카운터로 시작하고 Smi 범위를 넘으면 경고를 한 번 찍는다. 스코프가 사라질 때
-번호를 반납해 재사용하는 안은 가지 트리를 비우는 순서(`freeBranchTree`)를 건드려 보류했다.
+`scopeUid`는 `Pool<number>`(`TScopeParentPool`, core/web/scope-uid.ts)로 할당하고, 스코프를 연 가지
+블록을 반납할 때 함께 반납해 재사용한다. 칸 번호가 scopeUid, 칸 값이 부모 scopeUid다. 삼항이 나중에 고른
+갈래의 인스턴스를 만들 때 조상 scope를 찾으려면 부모 기록이 필요하고, 반납해야 그 배열의 길이가 동시에 살아
+있는 scope 수로 묶인다. 처음에는 단조 증가 카운터였다.
 
 ## `&&`/`||` 단락 평가 - 오른쪽이 식이면 삼항으로 내림 채택 (잠정)
 
