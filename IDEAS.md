@@ -352,17 +352,6 @@ op마다 "태그 여는 중인데 속성 아니면 먼저 `>` 닫기"를 검사�
 (작은 구간/흔한 조각은 손해). gzip이 반복을 잡아 압축 후 손해는 작을 수 있음 - 실측 대상.
 부분 갱신엔 못 씀(재파싱). 인코딩 재설계/`@for` 확정 후 검토.
 
-### region/branch를 Control/Subs로 재편 (역할 축 분리)
-
-region(제어)/branch(구독+노드+자식제어 혼재)를 역할 축으로 다시 자른다:
-Control(kind/cond/size/anchor/가지들[{subsIndex, childControlIndices[]}]) +
-Subs(구독/노드만 - 잎, 트리 아님). 순회가 Control 단일 축 재귀가 되어 현행
-region<->branch 교차 상호 재귀/자기 전달(`child.detach(..., child)`)이 사라진다.
-pool+인덱스는 유지(객체 참조 잔류가 GC를 막는 위험 회피). build 중 subs 전환은
-control 경계에서만 - RENDER는 같은 subs를 이어 쓴다(현행과 동일). 구조 위상은
-현행과 동형이라 rename+재배치 성격 - attach 끝 노드 추적 등 로직은 이식 대상.
-보류된 rename 건(branch/region 이름)의 답이기도 하다.
-
 ### 파생 구독을 함수 대신 레코드로 (식 인스턴스당 클로저 제거)
 
 파생 구독을 구독 함수(클로저)로 넘기는 대신 `{ 결과 leafIndex, 식 번호 }` 같은 데이터 레코드로
