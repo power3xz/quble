@@ -696,6 +696,16 @@ export class VM {
       // 이 클로저는 VM을 잡고 있다. 호출자가 인스턴스를 들고 있어도 VM이 거둬지도록 VM을 안 잡는 함수로 바꾼다.
       inst.destroy = noop;
       inst.update = noop;
+      // 비운 풀, store, 그래프 객체와 store를 잡은 snapshot 클로저도 호출자가 인스턴스를 들고 있으면 남으므로 놓는다.
+      // 타입은 그대로 두어 해체한 인스턴스에서 읽으면 null이다.
+      const released = inst as unknown as Record<string, unknown>;
+      released.snapshot = null;
+      released.blockPool = null;
+      released.scopeParentPool = null;
+      released.arrayPool = null;
+      released.exprInstances = null;
+      released.runtimeGraph = null;
+      released.store = null;
     };
     const inst = {
       nodes,

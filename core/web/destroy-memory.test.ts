@@ -137,11 +137,7 @@ const heldAfterDestroyPerInstance = async () => {
   return perInstance;
 };
 
-// todo: 해체한 인스턴스가 내부 풀(blockPool 등)과 store, snapshot 클로저를 계속 가리켜 인스턴스마다 약 5.2KB가
-// 남아(ea2c991에서 측정) 기준을 넘는다. destroy가 인스턴스의 내부 참조를 모두 끊으면 todo를 뗀다.
-test("destroy한 인스턴스를 쥐고 있어도 VM을 붙들지 않는다", {
-  todo: "해체한 인스턴스가 내부 참조를 쥐고 있어 기준(5000B)을 넘는다",
-}, async () => {
+test("destroy한 인스턴스를 쥐고 있어도 VM을 붙들지 않는다", async () => {
   const perInstance = await heldAfterDestroyPerInstance();
   assert.ok(perInstance < 5_000, `쥐고 있는 해체된 인스턴스가 ${Math.round(perInstance)}B/인스턴스 남긴다`);
 });
