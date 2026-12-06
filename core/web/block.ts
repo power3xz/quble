@@ -43,12 +43,12 @@ export type Store = {
 
 // 런타임 그래프 중 블록이 호출하는 부분. 블록 노드와 간선을 더하고 지우고, 자식 목록과 observe하는 식 노드를 읽고,
 // 가지가 다시 붙을 때 식 노드를 요청한다.
-export type TBlockGraph = Pick<RuntimeGraph, "request" | "addEdge" | "removeBlockNode" | "outgoingOf">;
+type TBlockGraph = Pick<RuntimeGraph, "request" | "addEdge" | "removeBlockNode" | "outgoingOf">;
 
 // 블록 종류. 가지는 노드와 구독을 담고, @if와 @for는 앵커 뒤에 자식 가지를 붙인다.
-export const BLOCK_BRANCH = 0;
-export const BLOCK_IF = 1;
-export const BLOCK_FOR = 2;
+const BLOCK_BRANCH = 0;
+const BLOCK_IF = 1;
+const BLOCK_FOR = 2;
 type TBlockKind = typeof BLOCK_BRANCH | typeof BLOCK_IF | typeof BLOCK_FOR;
 
 export type TBlock = {

@@ -57,12 +57,7 @@ export const EDGE_OBSERVE = 3;
 // label은 늘 0이다. 부모의 outgoing이 자식 목록이고 그 순서가 DOM에 붙이는 순서다 - 가지 블록 노드는 그 안의 @if와
 // @for 블록 노드, @if 블록 노드는 [then, else], @for 블록 노드는 회차 순서다. root 블록 노드는 들어오는 own 간선이 없다.
 export const EDGE_OWN = 4;
-export type TEdgeKind =
-  | typeof EDGE_CHOOSE
-  | typeof EDGE_INPUT
-  | typeof EDGE_GROUP
-  | typeof EDGE_OBSERVE
-  | typeof EDGE_OWN;
+type TEdgeKind = typeof EDGE_CHOOSE | typeof EDGE_INPUT | typeof EDGE_GROUP | typeof EDGE_OBSERVE | typeof EDGE_OWN;
 
 // 고르기 간선의 label. then은 조건이 truthy일 때, else는 falsy일 때 끝점을 평가한다.
 export const LABEL_THEN = 0;
