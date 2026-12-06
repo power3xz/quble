@@ -197,10 +197,6 @@
   해법 방향: C의 `.o`/동적 링킹처럼 조각은 절대 인덱스 대신 심볼+재배치 표식을 남기고, 로드
   시점에 간접 테이블(import table)로 해소 - 인덱스별 문제를 한 메커니즘으로 통일.
 
-- **leaf free가 구독(subscribers)을 회수하지 않음** - leaf-store `free`는 값과 free list만
-  만지고 `subscribers[leafIndex]`는 안 건드린다. 구독 회수는 `removeBranchAt`(block.ts)이
-  한다.
-
 - **playground manifest 중복 로드** - 진입 페이지가 초기 data를 만들려고 manifest를 읽고
   `mount`가 같은 것을 또 읽는다.
 
