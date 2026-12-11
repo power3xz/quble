@@ -175,13 +175,13 @@ test("바깥 배열을 통째로 바꾸면 같은 인덱스가 새 값을 읽는
   assert.equal(card(), "s", "columns[1].cards[1].title");
 });
 
-// swapAt은 두 요소의 값을 서로 기록한다 - 안쪽 배열도 요소 값끼리 맞바꾼다.
-test("바깥 배열의 두 요소를 맞바꾸면 같은 인덱스가 맞바뀐 값을 읽는다", () => {
+// swapAt은 두 요소의 자리를 맞바꾼다 - 요소는 자기 leaf를 들고 가므로, 0번 자리의 L1은 여전히 L1의 leaf를 쓴다.
+test("바깥 배열의 두 요소를 맞바꾸면 같은 인덱스가 맞바뀐 요소를 읽는다", () => {
   const { card, set, swapColumns } = instantiate();
   swapColumns();
   assert.equal(card(), "c", "columns[0]이 이제 L1");
-  set(titleLeaf(0, 0), "c2");
-  assert.equal(card(), "c2", "같은 leaf의 값 변경이 닿는다");
+  set(titleLeaf(1, 0), "c2");
+  assert.equal(card(), "c2", "옮겨 간 요소의 leaf 변경이 닿는다");
   set(LANE, 1);
   assert.equal(card(), "a", "columns[1]이 이제 L0");
 });

@@ -1,5 +1,13 @@
 {
   "for_nested_scope": [{ "n": 2, "m": 3 }],
+  "swap_dom_state": [{ "tags": ["a", "b", "c"] }],
+  "swap_node_move": [
+    {
+      "rows": [{ "title": "A", "flag": true }, { "title": "B", "flag": false }],
+      "cursor": 0,
+      "show": true
+    }
+  ],
   "expr_level": [
     {
       "a": 2,

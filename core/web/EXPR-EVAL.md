@@ -389,7 +389,7 @@ set(leaf 8, 2), notify(leaf 0)
 | `removeAt` | 위와 같이 길이 leaf `set`과 필드 leaf `notify` |
 | `setArray` - 줄어듦 | 꼬리 요소를 반납하고 길이 leaf를 `set`, 필드 leaf에 `notify`. 반납된 자리를 가리키던 식이 다시 평가해 범위 밖 에러를 낸다 |
 | `setArray` - 같거나 늘어남 | 겹치는 자리는 요소 leaf에 값을 기록한다. leaf 간선이 걸린 leaf에 새 값이 들어와 따로 할 일이 없다 |
-| `swapAt` | 두 요소 leaf에 값을 맞바꿔 기록한다. leaf 간선이 걸린 leaf에 새 값이 들어와 따로 할 일이 없다 |
+| `swapAt` | 요소 목록에서 두 요소를 맞바꾸고 필드 leaf에 `notify`한다. 인덱스 접근 식이 다시 평가해 새 자리의 요소를 가리킨다 |
 | `push` | 꼬리에 붙이고 길이 leaf를 `set`한다. 기존 인덱스가 가리키는 요소는 안 바뀐다 |
 
 **범위 밖 인덱스는 에러다.** 요소가 없는 인덱스(범위 밖, 음수, 정수 아님)면 `ELEM_AT`이 `RangeError`를

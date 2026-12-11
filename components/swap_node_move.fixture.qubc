@@ -1,0 +1,32 @@
+component SwapNodeMove {
+  props {
+    rows: { title: string, flag: bool }[],
+    cursor: number,
+    show: bool
+  }
+  events {
+    SWAP({})
+  }
+  template {
+    div() {
+      button(class="swap" @click:SWAP) { "swap" }
+      p(class="cur") { ${rows[cursor].title} }
+      @if (show) {
+        div(class="main") {
+          @for (row, i of rows) {
+            span(class="idx") { ${i} }
+            span(class="title") { ${row.title} }
+            @if (row.flag) {
+              em(class="flag") { "!" }
+            }
+          }
+        }
+      }
+      ul(class="copy") {
+        @for (row of rows) {
+          li(class="copyrow") { ${row.title} }
+        }
+      }
+    }
+  }
+}
