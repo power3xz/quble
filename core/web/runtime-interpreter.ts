@@ -40,6 +40,16 @@ import { NO_PARENT_SCOPE_UID } from "./scope-uid.ts";
 import { STEP_FIRST_CHILD, STEP_NEXT_SIBLING, stepsToEachHole } from "./template-steps.ts";
 import { snapshotStacks, type TSlotPlaceholderContent, type TTemplatePlan, type TWalkStacks, type VM } from "./vm.ts";
 
+// fragment의 자식 노드를 배열로 모은다. 회차마다 호출된다 - Array.from(fragment.childNodes)는 NodeList를 만들고
+// 반복자로 돌아 1만 행 생성에서 눈에 띄게 느렸다.
+const childNodesOf = (fragment: DocumentFragment): ChildNode[] => {
+  const nodes: ChildNode[] = [];
+  for (let node = fragment.firstChild; node !== null; node = node.nextSibling) {
+    nodes.push(node);
+  }
+  return nodes;
+};
+
 export class RuntimeInterpreter {
   // 안 변하는 @for(FOR_RAW/CONST) - 각 회차를 지금 가지 블록에 fragment로
   // 인라인한다. @for는 컴포넌트 경계가 아니라 같은 가지의 제어 흐름이라 부모 노드에 통째로
@@ -113,21 +123,19 @@ export class RuntimeInterpreter {
     // props+바깥 회차변수 뒤.
     const addIterationBranch = (i: number) => {
       const newBranchBlockNode = vm.appendIteration(forBlockNode, countNode);
-      vm.blockOf(newBranchBlockNode).nodes = Array.from(
-        (
-          vm.buildIteration(
-            RAW,
-            i,
-            bodyStart,
-            forEndPc,
-            newBranchBlockNode,
-            scopeWithIteration(argumentSourcePairs, RAW, i, RAW, i), // item(회차값)/index 모두 [RAW,i](count-for는 중간 제거 없어 인덱스 상수)
-            compId,
-            pathPrefix,
-            loopIndexBase,
-            stacks,
-          ) as DocumentFragment
-        ).childNodes, // 이 해석기는 늘 fragment를 낸다
+      vm.blockOf(newBranchBlockNode).nodes = childNodesOf(
+        vm.buildIteration(
+          RAW,
+          i,
+          bodyStart,
+          forEndPc,
+          newBranchBlockNode,
+          scopeWithIteration(argumentSourcePairs, RAW, i, RAW, i), // item(회차값)/index 모두 [RAW,i](count-for는 중간 제거 없어 인덱스 상수)
+          compId,
+          pathPrefix,
+          loopIndexBase,
+          stacks,
+        ) as DocumentFragment, // 이 해석기는 늘 fragment를 낸다
       );
       return newBranchBlockNode;
     };
@@ -182,21 +190,19 @@ export class RuntimeInterpreter {
     const addIterationBranch = (i: number) => {
       const newBranchBlockNode = vm.appendIteration(forBlockNode, NO_EDGE_START);
       const indexLeaf = info.indexLeafIndices[i];
-      vm.blockOf(newBranchBlockNode).nodes = Array.from(
-        (
-          vm.buildIteration(
-            STORE,
-            indexLeaf,
-            bodyStart,
-            forEndPc,
-            newBranchBlockNode,
-            scopeWithIteration(argumentSourcePairs, STORE, info.elemStartLeafIndices[i], STORE, indexLeaf),
-            compId,
-            pathPrefix,
-            loopIndexBase,
-            stacks,
-          ) as DocumentFragment
-        ).childNodes, // 이 해석기는 늘 fragment를 낸다
+      vm.blockOf(newBranchBlockNode).nodes = childNodesOf(
+        vm.buildIteration(
+          STORE,
+          indexLeaf,
+          bodyStart,
+          forEndPc,
+          newBranchBlockNode,
+          scopeWithIteration(argumentSourcePairs, STORE, info.elemStartLeafIndices[i], STORE, indexLeaf),
+          compId,
+          pathPrefix,
+          loopIndexBase,
+          stacks,
+        ) as DocumentFragment, // 이 해석기는 늘 fragment를 낸다
       );
       return newBranchBlockNode;
     };
