@@ -57,6 +57,19 @@ test("destroy가 인스턴스 DOM을 전부 뗀다(anchor 포함)", () => {
   assert.equal(host.childNodes.length, 0, "destroy 후 host가 빈다");
 });
 
+test("두 인스턴스가 살아 있으면 클릭은 그 element를 바인딩한 인스턴스만 발화한다(격리)", () => {
+  // 위임 리스너는 둘 다 document에 있다 - 각자 자기 키로 심은 바인딩만 읽어야 남의 element를 통과한다.
+  const a = instantiate();
+  const b = instantiate();
+  document.body.append(a.host); // mount가 body를 비워 떨어진 a를 다시 붙인다
+  b.button.click();
+  assert.equal(b.fired(), 1, "b 발화");
+  assert.equal(a.fired(), 0, "a는 b의 element를 통과");
+  a.button.click();
+  assert.equal(a.fired(), 1, "a 발화");
+  assert.equal(b.fired(), 1, "b는 a의 element를 통과");
+});
+
 test("한 인스턴스의 destroy는 다른 인스턴스에 영향 없다(격리)", () => {
   const a = instantiate();
   const b = instantiate();
