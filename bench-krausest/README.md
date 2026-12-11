@@ -58,9 +58,9 @@ krausest가 정한 앱 그대로다(`quble/src/app.qubc`).
 
 ## 결과를 읽을 때
 
-**quble 구현은 non-keyed다.** `setArray`는 겹치는 자리의 행 DOM을 다시 쓰고, `swapAt`은 행 DOM을 둔 채 값만
-맞바꾼다. krausest 판정도 non-keyed로 나온다. 행 교체와 맞바꾸기는 non-keyed 구현이 유리하므로, 이 두 항목은
-keyed 구현(react-hooks, solid 등)과 비교하지 않는다.
+**quble 구현은 non-keyed로 판정된다.** `setArray`가 겹치는 자리의 행 DOM을 다시 쓰기 때문이다(krausest
+판정: 교체는 non-keyed, 삭제와 맞바꾸기는 keyed). 행 교체는 non-keyed 구현이 유리하므로 keyed
+구현(react-hooks, solid 등)과 비교하지 않는다.
 
 **행 선택은 실제보다 유리하게 나온다.** quble에 삼항 연산자가 없어 선택 표시를 행 데이터의 `cls` 필드로
 넣었다. krausest가 결과표에 표시하는 #800 "View state on the model"에 해당한다. 다른 구현은 `selected` 값
