@@ -441,7 +441,19 @@ export const truncateFor = (
   forBlockNode: number,
   count: number,
 ): void => {
-  for (let i = childCountOf(graph, forBlockNode) - 1; i >= count; i--) {
+  const total = childCountOf(graph, forBlockNode);
+  // 전부 떼는데 anchor와 회차가 부모의 전부면 부모를 한 번에 비운다 - 노드마다 remove()하는 것보다 빠르다. 그러면
+  // 아래 detachBlock의 remove()는 이미 빠진 노드라 할 일이 없고 구독 해제만 남는다.
+  if (count === 0 && total > 0) {
+    const anchor = blockPool.entries[forBlockNode].anchor as Comment;
+    const parent = anchor.parentNode;
+    const tail = branchTailNode(graph, blockPool, childAt(graph, forBlockNode, total - 1), anchor);
+    if (parent !== null && parent.firstChild === anchor && parent.lastChild === tail) {
+      parent.textContent = "";
+      parent.appendChild(anchor);
+    }
+  }
+  for (let i = total - 1; i >= count; i--) {
     const rowBlockNode = childAt(graph, forBlockNode, i);
     detachBlock(store, graph, blockPool, rowBlockNode);
     freeBlockTree(graph, scopeParentPool, blockPool, rowBlockNode);
