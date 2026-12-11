@@ -1,13 +1,8 @@
-// 배열 요소 자리 맞바꾸기(swapAt) - i번째와 j번째 요소의 값을 서로 set한다. 노드를 옮기지 않고
-// 값만 맞바꾸는 것이 요점이다(DECISIONS.md _배열 항목 식별자(key) - 도입 안 함_의 재정렬 절) -
-// 회차 DOM과 구독은 자리에 그대로 있고, 각 회차가 보던 leaf의 값이 바뀌어 구독 발화로 화면이 따라온다.
+// 배열 요소 자리 맞바꾸기(swapAt) - i번째와 j번째 회차를 DOM에서 옮긴다. 값은 옮기지 않는다 - 회차가 자기
+// 요소 leaf와 구독을 그대로 들고 가므로, 입력값과 포커스처럼 DOM 노드가 가진 상태도 요소를 따라간다.
 //
-// 그래서 인덱스 칸(indexLeafIndices)은 안 건드린다 - [i]의 값은 늘 i라 자리 번호이지 요소의 것이 아니다.
-// swap 후에도 0번 회차는 0을 표시하고, 값만 서로 바뀌어야 한다.
-//
-// 1단계는 스칼라 배열과 평평한 객체 배열까지다 - 요소가 중첩 배열을 품으면 칸 값이 arrayInfoIndex라
-// 그것만 바꿔서는 안쪽 @for가 따라오지 않는다(reactiveArrayFor가 build 때 읽은 arrayInfo를 클로저로
-// 붙들어 칸을 다시 안 읽는다). 조용히 어긋난 화면을 내느니 throw로 막는다.
+// 회차는 자기 인덱스 leaf도 들고 가고, 그 leaf에 새 자리 번호를 set한다. 그래서 swap 뒤에도 0번 자리의 회차는
+// 0을 표시한다. 요소가 배열을 품으면 안쪽 회차도 행과 함께 옮겨 가 만들거나 지우지 않는다.
 
 import assert from "node:assert/strict";
 import { before, test } from "node:test";
@@ -26,9 +21,17 @@ before(() => {
 
 type TSwap = (arrayLeafIndex: number, i: number, j: number) => void;
 
+// 두 노드 목록이 같은 노드를 같은 순서로 든다. assert.deepEqual은 노드를 구조로 비교해 다른 노드도 같다고 본다.
+const assertSameNodes = (actual: Element[], expected: Element[], message: string) => {
+  assert.equal(actual.length, expected.length, message);
+  for (let k = 0; k < actual.length; k++) {
+    assert.equal(actual[k], expected[k], `${message} - ${k}번`);
+  }
+};
+
 // ── 스칼라 배열 ──────────────────────────────────────────────────
 // for_array_index_del은 각 행에 인덱스(${i})와 값(${tag})을 나란히 표시한다 - 자리 번호는 그대로고
-// 값만 바뀌는 것을 한 화면에서 본다. ADD 버튼 하나가 유일한 @for 밖 진입점이라 거기에 swap을 매단다.
+// 요소의 순서만 바뀌는 것을 한 화면에서 본다. ADD 버튼 하나가 유일한 @for 밖 진입점이라 거기에 swap을 매단다.
 
 const rows = (host: ParentNode) =>
   [...host.querySelectorAll(".tag")].map(
@@ -49,13 +52,13 @@ const scalarFixture = (tags: string[], i: number, j: number) => {
   return { host, swap: () => (host.querySelector(".add") as HTMLButtonElement).click() };
 };
 
-test("스칼라 배열: 두 요소의 값이 서로 바뀐다", () => {
+test("스칼라 배열: 두 요소의 자리가 서로 바뀐다", () => {
   const { host, swap } = scalarFixture(["a", "b", "c"], 0, 2);
   swap();
-  assert.deepEqual(rows(host), ["0:c", "1:b", "2:a"], "값만 교환(a<->c)");
+  assert.deepEqual(rows(host), ["0:c", "1:b", "2:a"], "a<->c");
 });
 
-// 인덱스 칸은 자리 번호라 안 건드린다 - 요소를 따라가면 안 된다.
+// 회차가 들고 간 인덱스 leaf에 새 자리 번호를 set해, 표시는 자리 번호 그대로다.
 test("스칼라 배열: 자리 번호(${i})는 swap을 따라가지 않는다", () => {
   const { host, swap } = scalarFixture(["a", "b", "c"], 0, 1);
   swap();
@@ -84,17 +87,12 @@ test("스칼라 배열: 인자 순서를 뒤집어도 같다", () => {
   assert.deepEqual(rows(host), ["0:c", "1:b", "2:a"], "swapAt(2,0) == swapAt(0,2)");
 });
 
-// 노드를 옮기지 않는다는 것의 직접 확인 - swap 전후로 같은 DOM 노드가 같은 자리에 있어야 한다.
-// 노드를 옮기거나 다시 지었다면 이 동일성이 깨진다.
-test("스칼라 배열: 회차 DOM 노드가 그대로다(재생성/이동 없음)", () => {
+// 회차를 옮긴다는 것의 직접 확인 - swap 뒤 a와 c의 노드가 자리를 바꾼다. 다시 지었다면 동일성이 깨진다.
+test("스칼라 배열: 회차 DOM 노드가 요소를 따라 옮겨 간다(재생성 없음)", () => {
   const { host, swap } = scalarFixture(["a", "b", "c"], 0, 2);
-  const before = [...host.querySelectorAll(".tag")];
+  const [a, b, c] = [...host.querySelectorAll(".tag")];
   swap();
-  const after = [...host.querySelectorAll(".tag")];
-  assert.equal(after.length, 3, "회차 수 유지");
-  for (let i = 0; i < 3; i++) {
-    assert.equal(after[i], before[i], `${i}번 자리의 노드가 같은 노드`);
-  }
+  assertSameNodes([...host.querySelectorAll(".tag")], [c, b, a], "a와 c의 노드가 자리를 바꾼다");
 });
 
 // swap 뒤에도 요소 leaf가 살아 있어야 한다 - 두 번 부르면 원래대로 돌아온다.
@@ -152,13 +150,8 @@ test("객체 배열: 필드가 섞이지 않는다(세 요소 중 양끝 교환)
 });
 
 // ── 중첩 배열을 품은 요소 ────────────────────────────────────────
-// rows: { label, cells: string[] }[] - 요소가 배열을 품는다. 여기서는 칸 값(arrayInfoIndex)을
-// 맞바꾸지 않는다 - reactiveArrayFor가 build 때 읽은 arrayInfo를 클로저로 붙들어 칸을 다시 안 읽어,
-// 바꿔도 안쪽 @for가 안 따라온다. 목록(elemStartLeafIndices) 교환도 같은 이유로 안 된다 -
-// 이미 지어진 회차는 build 때 실은 요소 leaf 주소를 계속 본다.
-//
-// 그래서 안쪽도 바깥과 같은 방식이다 - 겹치는 앞자리는 요소 값을 서로 교환하고, 길이 차이가 나는
-// 꼬리만 긴 쪽에서 짧은 쪽으로 옮긴다(setArrayInto의 자리 유지 전략과 같은 뼈대).
+// rows: { label, cells: string[] }[] - 요소가 배열을 품는다. 안쪽 @for는 바깥 회차 안에 있어 바깥 회차와 함께
+// 옮겨 간다. 안쪽 배열의 길이가 달라도 안쪽 회차를 만들거나 지우지 않는다.
 
 const nestedFixture = (rows: Array<{ label: string; cells: string[] }>, i: number, j: number) => {
   const handlers: THandlers = {
@@ -184,7 +177,7 @@ const grid = (host: ParentNode) =>
     return `${r.querySelector(".rowidx")?.textContent}:${r.querySelector(".label")?.textContent}[${cells}]`;
   });
 
-test("중첩 배열: 안쪽 길이가 같으면 값만 교환된다", () => {
+test("중첩 배열: 안쪽 길이가 같으면 두 행이 자리를 바꾼다", () => {
   const { host, swap } = nestedFixture(
     [
       { label: "R0", cells: ["a", "b"] },
@@ -254,8 +247,8 @@ test("중첩 배열: 두 번 swap하면 원래대로", () => {
   assert.deepEqual(grid(host), ["0:R0[0:a,1:b]", "1:R1[0:c]"], "왕복");
 });
 
-// 바깥 회차 DOM은 그대로여야 한다 - 안쪽이 늘고 줄어도 행 자체를 다시 만들지는 않는다.
-test("중첩 배열: 바깥 회차 DOM은 재생성되지 않는다", () => {
+// 바깥 회차 DOM은 다시 만들지 않고 요소를 따라 옮겨 간다.
+test("중첩 배열: 바깥 회차 DOM이 재생성 없이 요소를 따라 옮겨 간다", () => {
   const { host, swap } = nestedFixture(
     [
       { label: "R0", cells: ["a", "b"] },
@@ -264,13 +257,27 @@ test("중첩 배열: 바깥 회차 DOM은 재생성되지 않는다", () => {
     0,
     1,
   );
-  const before = [...host.querySelectorAll(".row")];
+  const [r0, r1] = [...host.querySelectorAll(".row")];
   swap();
-  const after = [...host.querySelectorAll(".row")];
-  assert.equal(after.length, 2, "행 수 유지");
-  for (let i = 0; i < 2; i++) {
-    assert.equal(after[i], before[i], `${i}번 행이 같은 노드`);
-  }
+  assertSameNodes([...host.querySelectorAll(".row")], [r1, r0], "R0과 R1의 노드가 자리를 바꾼다");
+});
+
+// 안쪽 회차 DOM도 재생성 없이 행과 함께 옮겨 간다 - 안쪽 목록의 길이가 달라도 만들거나 지우지 않는다.
+test("중첩 배열: 안쪽 회차 DOM이 행과 함께 옮겨 간다", () => {
+  const { host, swap } = nestedFixture(
+    [
+      { label: "R0", cells: ["a", "b"] },
+      { label: "R1", cells: ["c"] },
+    ],
+    0,
+    1,
+  );
+  const cellsOf = (row: number) => [...[...host.querySelectorAll(".row")][row].querySelectorAll(".cell")];
+  const r0Cells = cellsOf(0);
+  const r1Cells = cellsOf(1);
+  swap();
+  assertSameNodes(cellsOf(0), r1Cells, "0번 자리에 R1의 셀 노드");
+  assertSameNodes(cellsOf(1), r0Cells, "1번 자리에 R0의 셀 노드");
 });
 
 // swap 뒤에도 안쪽 배열이 살아 있어야 한다 - 옮겨진 자리에서 제거가 정상 동작하는지.
@@ -309,4 +316,80 @@ test("중첩 배열: swap 뒤 안쪽 제거가 정상 동작한다", () => {
   assert.deepEqual(grid(host), ["0:R1[0:c]", "1:R0[0:a,1:b]"], "swap 완료");
   cellButton(1, 0).click(); // 1번 행의 "a" 제거
   assert.deepEqual(grid(host), ["0:R1[0:c]", "1:R0[0:b]"], "옮겨진 자리에서 제거/당김 정상");
+});
+
+// ── 회차를 옮길 때의 경계 ────────────────────────────────────────
+// swap_node_move의 .main @for는 회차마다 최상위 노드가 여럿(${i}, ${row.title}, @if)이고 끝이 @if라, 회차의 끝
+// 노드가 @if가 붙인 노드인 경우를 본다. .copy @for는 같은 배열을 한 번 더 순회한다. .main은 `@if (show)` 안에 있어
+// 꺼진 동안 swap할 수 있다. .cur는 @for 밖에서 rows[cursor]로 읽는다.
+
+const ABC = [
+  { title: "A", flag: true },
+  { title: "B", flag: false },
+  { title: "C", flag: true },
+];
+
+let moveQubb: Uint8Array;
+before(() => {
+  moveQubb = buildFixture("swap_node_move");
+});
+
+const moveFixture = (i: number, j: number) => {
+  const handlers: THandlers = {
+    SWAP: (_d, ctx) => {
+      const props = ctx.props as Record<string, number>;
+      (ctx.swapAt as TSwap)(props.rows, i, j);
+    },
+  };
+  const inst = compile(moveQubb)(0)({ rows: ABC, cursor: 0, show: true }, handlers);
+  const host = mount(inst);
+  // .main의 자식 요소를 차례대로 "class:글" 하나로 이어 회차 경계와 순서를 함께 본다.
+  const main = () =>
+    [...(host.querySelector(".main")?.children ?? [])].map((el) => `${el.className}:${el.textContent}`).join(" ");
+  const copy = () => [...host.querySelectorAll(".copyrow")];
+  return { inst, host, main, copy, swap: () => (host.querySelector(".swap") as HTMLButtonElement).click() };
+};
+
+test("회차 이동: 최상위 노드가 여럿이고 끝이 @if인 회차도 통째로 옮겨 간다", () => {
+  const { host, main, swap } = moveFixture(0, 2);
+  const titleA = host.querySelectorAll(".title")[0];
+  swap();
+  assert.equal(main(), "idx:0 title:C flag:! idx:1 title:B idx:2 title:A flag:!");
+  assert.equal(host.querySelectorAll(".title")[2], titleA, "A의 노드가 2번 자리로 옮겨 간다");
+});
+
+test("회차 이동: 이웃한 두 회차", () => {
+  const { host, main, swap } = moveFixture(0, 1);
+  const [a, b, c] = [...host.querySelectorAll(".title")];
+  swap();
+  assert.equal(main(), "idx:0 title:B idx:1 title:A flag:! idx:2 title:C flag:!");
+  assertSameNodes([...host.querySelectorAll(".title")], [b, a, c], "A와 B의 노드가 자리를 바꾼다");
+});
+
+test("회차 이동: 같은 배열을 순회하는 두 번째 @for의 회차도 옮겨 간다", () => {
+  const { copy, swap } = moveFixture(0, 2);
+  const [a, b, c] = copy();
+  swap();
+  assertSameNodes(copy(), [c, b, a], "A와 C의 노드가 자리를 바꾼다");
+  assert.deepEqual(
+    copy().map((li) => li.textContent),
+    ["C", "B", "A"],
+  );
+});
+
+test("회차 이동: @for를 감싼 가지가 꺼진 동안 swap해도 다시 켜면 순서가 맞다", () => {
+  const { inst, host, main, swap } = moveFixture(0, 2);
+  const [a, b, c] = [...host.querySelectorAll(".title")];
+  inst.update({ show: false });
+  swap();
+  inst.update({ show: true });
+  assert.equal(main(), "idx:0 title:C flag:! idx:1 title:B idx:2 title:A flag:!");
+  assertSameNodes([...host.querySelectorAll(".title")], [c, b, a], "A와 C의 노드가 자리를 바꾼다");
+});
+
+test("회차 이동: @for 밖의 rows[cursor]가 swap 뒤 그 자리의 요소를 읽는다", () => {
+  const { host, swap } = moveFixture(0, 2);
+  assert.equal(host.querySelector(".cur")?.textContent, "A");
+  swap();
+  assert.equal(host.querySelector(".cur")?.textContent, "C");
 });

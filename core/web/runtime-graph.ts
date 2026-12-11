@@ -342,6 +342,17 @@ export class RuntimeGraph {
 
   outgoingOf = (node: number, kind: TEdgeKind): readonly number[] | undefined => this.outgoing[kind][node];
 
+  // node에서 나가는 kind 간선 중 a번째와 b번째의 순서를 맞바꾼다. own 간선은 이 순서가 자식 순서다.
+  swapOutgoingOrder = (node: number, kind: TEdgeKind, a: number, b: number): void => {
+    const list = this.outgoing[kind][node] as number[];
+    const endNode = list[2 * a];
+    const label = list[2 * a + 1];
+    list[2 * a] = list[2 * b];
+    list[2 * a + 1] = list[2 * b + 1];
+    list[2 * b] = endNode;
+    list[2 * b + 1] = label;
+  };
+
   // 노드의 값이 낡아 다시 평가해야 하는가. 노드 번호를 반납하기 전에 clearStale로 지워, 번호를 재사용한 노드가 옛 표시를
   // 물려받지 않게 한다.
   isStale = (node: number): boolean => this.stale[node] === true;

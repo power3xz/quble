@@ -43,7 +43,7 @@ type Store = {
 
 // 런타임 그래프 중 블록이 호출하는 부분. 블록 노드와 간선을 더하고 지우고, 자식 목록과 observe하는 식 노드를 읽고,
 // 가지가 다시 붙을 때 식 노드를 요청한다.
-type TBlockGraph = Pick<RuntimeGraph, "request" | "addEdge" | "removeBlockNode" | "outgoingOf">;
+type TBlockGraph = Pick<RuntimeGraph, "request" | "addEdge" | "removeBlockNode" | "outgoingOf" | "swapOutgoingOrder">;
 
 // 블록 종류. 가지는 노드와 구독을 담고, @if와 @for는 앵커 뒤에 자식 가지를 붙인다.
 const BLOCK_BRANCH = 0;
@@ -457,6 +457,93 @@ export const truncateFor = (
     const rowBlockNode = childAt(graph, forBlockNode, i);
     detachBlock(store, graph, blockPool, rowBlockNode);
     freeBlockTree(graph, scopeParentPool, blockPool, rowBlockNode);
+  }
+};
+
+// @for 블록의 i번째와 j번째 회차의 DOM 위치와 자식 순서를 맞바꾼다(i < j). 회차는 자기 요소 leaf와 구독을 그대로
+// 들고 옮겨 간다. 회차가 떼어져 있으면(@for를 감싼 가지가 꺼져 있으면) DOM은 두고 순서만 바꾼다 - 다시 붙일 때
+// 자식 순서대로 붙는다.
+export const swapIterationBlocks = (
+  graph: TBlockGraph,
+  blockPool: Pool<TBlock>,
+  forBlockNode: number,
+  i: number,
+  j: number,
+): void => {
+  const rowI = childAt(graph, forBlockNode, i);
+  const rowJ = childAt(graph, forBlockNode, j);
+  const firstI = blockPool.entries[rowI].nodes[0];
+  const firstJ = blockPool.entries[rowJ].nodes[0];
+  const parent = firstI?.parentNode;
+  if (parent && firstJ) {
+    const focused = captureFocus();
+    // j 회차를 i 회차 앞으로, i 회차를 j 회차가 있던 자리로 옮긴다. 이웃한 회차면 j 회차를 옮기는 것으로 끝난다.
+    const afterJ = branchTailNode(graph, blockPool, rowJ, firstJ).nextSibling;
+    moveRowBefore(graph, blockPool, rowJ, parent, firstI);
+    if (j !== i + 1) {
+      moveRowBefore(graph, blockPool, rowI, parent, afterJ);
+    }
+    restoreFocus(focused);
+  }
+  graph.swapOutgoingOrder(forBlockNode, EDGE_OWN, i, j);
+};
+
+// moveBefore는 노드를 떼었다 붙이지 않고 옮겨 포커스, iframe 문서, 재생 상태를 지킨다(Chrome 133부터). 없으면
+// insertBefore로 옮기고 포커스만 되살린다.
+type TMovableParent = ParentNode & { moveBefore?: (node: Node, before: Node | null) => void };
+
+// 회차가 DOM에 남긴 노드를 첫 노드부터 끝 노드(자식 블록이 붙인 노드까지)까지 차례대로 before 앞으로 옮긴다.
+const moveRowBefore = (
+  graph: TBlockGraph,
+  blockPool: Pool<TBlock>,
+  rowBlockNode: number,
+  parent: TMovableParent,
+  before: ChildNode | null,
+): void => {
+  const first = blockPool.entries[rowBlockNode].nodes[0] as ChildNode;
+  const last = branchTailNode(graph, blockPool, rowBlockNode, first);
+  let node = first;
+  while (true) {
+    const next = node.nextSibling;
+    if (parent.moveBefore) {
+      parent.moveBefore(node, before);
+    } else {
+      parent.insertBefore(node, before);
+    }
+    if (node === last) {
+      return;
+    }
+    node = next as ChildNode;
+  }
+};
+
+// insertBefore로 옮긴 노드는 떼었다 붙인 것이라 그 안의 포커스가 풀린다. 옮기기 전의 포커스와 입력란의 선택 범위를
+// 기억해 두었다가 옮긴 뒤 되살린다. moveBefore가 있으면 포커스가 풀리지 않아 되살릴 것이 없다.
+// 선택 범위는 input과 textarea에만 있다. 다른 요소는 selectionStart가 undefined다.
+type TFocusable = Element & {
+  focus: () => void;
+  selectionStart?: number | null;
+  selectionEnd?: number | null;
+  setSelectionRange?: (start: number, end: number) => void;
+};
+type TFocus = { element: TFocusable; selectionStart: number | null; selectionEnd: number | null } | null;
+
+const captureFocus = (): TFocus => {
+  const element = document.activeElement as TFocusable | null;
+  if (element === null || element === document.body) {
+    return null;
+  }
+  return { element, selectionStart: element.selectionStart ?? null, selectionEnd: element.selectionEnd ?? null };
+};
+
+const restoreFocus = (focused: TFocus): void => {
+  if (focused === null || document.activeElement === focused.element || !focused.element.isConnected) {
+    return;
+  }
+  const { element, selectionStart, selectionEnd } = focused;
+  element.focus();
+  if (element.setSelectionRange && selectionStart !== null && selectionEnd !== null) {
+    element.setSelectionRange(selectionStart, selectionEnd);
   }
 };
 
