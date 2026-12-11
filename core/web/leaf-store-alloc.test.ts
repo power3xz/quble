@@ -38,6 +38,17 @@ test("중간 블록 free는 free list에 반납되고 같은 크기 alloc이 재
   assert.equal(leaves[a], "c", "그 자리에 새 값");
 });
 
+test("중간 블록 free는 값을 지운다 - 지운 요소의 값이 재사용 전까지 남지 않는다", () => {
+  const leaves: unknown[] = [];
+  const store = createLeafStoreSubject(leaves);
+  const label = { text: "지운 행" };
+  const a = store.alloc([label, "b"]); // 0,1
+  store.alloc(["keep"]); // 2 (a를 중간으로)
+  store.free(a, 2);
+  assert.deepEqual(leaves.slice(0, 2), [undefined, undefined], "중간 블록의 값이 비었다");
+  assert.equal(leaves[2], "keep", "다른 블록은 그대로");
+});
+
 test("free list는 크기별로 분리 - 다른 크기는 재사용 안 하고 끝에 확보", () => {
   const leaves: unknown[] = [];
   const store = createLeafStoreSubject(leaves);

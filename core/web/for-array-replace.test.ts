@@ -96,6 +96,39 @@ test("빈 배열에서 다시 채울 수 있다", () => {
   assert.deepEqual(cellsOf(host), [["z1"]]);
 });
 
+// 비우기 - 회차가 부모의 전부면(바깥 @for의 ul) 부모를 한 번에 비우고, 형제가 있으면(안쪽 @for의 li) 회차만 뗀다.
+
+test("회차만 든 부모를 비우면 anchor만 남고 다시 채운 회차가 그 부모에 붙는다", () => {
+  const { host, button } = instantiate(ROWS, [[], [{ label: "z", cells: ["z1"] }]]);
+  const list = host.querySelector("ul") as HTMLUListElement;
+
+  button.click();
+  assert.deepEqual(
+    [...list.childNodes].map((n) => n.nodeType),
+    [8], // COMMENT_NODE
+    "비우면 anchor만",
+  );
+  button.click();
+  assert.deepEqual(
+    [...list.querySelectorAll(".label")].map((n) => n.textContent),
+    ["z"],
+    "다시 채운 회차가 ul 안에",
+  );
+});
+
+test("형제가 있는 부모에서 회차를 비우면 형제는 남는다", () => {
+  const { host, button } = instantiate(ROWS, [[{ label: "a", cells: [] }]]);
+  const row = host.querySelector(".row") as HTMLLIElement;
+
+  button.click();
+  assert.equal(row.querySelectorAll(".cell").length, 0, "안쪽 회차는 떨어진다");
+  assert.deepEqual(
+    [...row.querySelectorAll(".idx, .label, .pick")].map((n) => n.className),
+    ["idx", "label", "pick"],
+    "형제는 남는다",
+  );
+});
+
 test("회차 인덱스가 0부터 다시 매겨진다", () => {
   const { host, button } = instantiate(ROWS, [
     [

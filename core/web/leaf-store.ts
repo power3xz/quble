@@ -191,10 +191,14 @@ export const createLeafStoreSubject = (leaves: unknown[]): LeafStoreSubject => {
 
   // 요소 하나의 고정 칸([start, start+size))을 회수한다 - 배열 요소 제거(removeAt)가 부른다. 그 블록이 leaves
   // 끝이면 length를 줄여 실제로 되감고(pool 축소), 중간이면 크기별 free list에 반납해 다음 alloc이 재사용한다.
+  // 중간 블록은 값을 지운다 - 두면 지운 요소의 값(문자열, 객체)이 그 자리를 다시 쓸 때까지 살아 있다.
   const free = (start: LeafIndex, size: number): void => {
     if (start + size === leaves.length) {
       leaves.length = start; // 꼬리 회수 - 크기 무관, pool 실제 축소
       return;
+    }
+    for (let i = start; i < start + size; i++) {
+      leaves[i] = undefined;
     }
     let bucket = freeBySize.get(size);
     if (!bucket) {

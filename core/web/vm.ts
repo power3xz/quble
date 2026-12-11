@@ -466,7 +466,7 @@ export type THandlers = Record<
   string,
   ((data: Record<string, unknown>, ctx: Record<string, unknown>) => void) | undefined
 >;
-// 한 element/DOM이벤트 타입의 발화 맥락. 인터프리터의 eventBindings에 심고, 그 인터프리터의
+// 한 element/DOM이벤트 타입의 발화 맥락. 인터프리터의 eventBindingKey 속성으로 element에 심고, 그 인터프리터의
 // 위임 리스너가 dispatch로 발화한다 - 인스턴스 상태(store/pool/handlers)는 소유자(인터프리터)의
 // 것이라 여기 안 싣는다.
 type TBinding = {
@@ -481,6 +481,8 @@ type TBinding = {
   props: Record<string, unknown> | null;
   loopIndices: Partial<{ [key in TIndexSymbol]: { kind: number; ref: number } }>; // 회차 인덱스 소스(kind, ref) - 발화 시 store.get(STORE)/값(RAW)으로 해소
 };
+// 바인딩을 심은 element. 키는 인터프리터의 eventBindingKey, 값은 DOM 이벤트 타입 -> 바인딩이다.
+type TBindingHolder = { [key: symbol]: Record<string, TBinding> | undefined };
 
 // 해석기가 만든 직속 노드 묶음. 표현은 해석기가 정한다 - runtime 해석기는 부모에 한 번에 붙일 수 있는
 // DocumentFragment를, resume 해석기는 SSR이 그린 제자리 노드를 옮기지 않으려고 노드 배열을 낸다.
@@ -553,11 +555,12 @@ export class VM {
 
   // ── 이벤트 위임(인터프리터 격리) ──────────────────────────────────
   // element마다 addEventListener를 다는 대신(부하 시 리스너 클로저가 노드 수만큼 쌓인다),
-  // element -> 발화 맥락을 eventBindings에 심고 document에 DOM 이벤트 타입별 위임 리스너를 단다.
-  // 인터프리터는 서로 격리라 바인딩/리스너 모두 자기 것 - 리스너는 자기 eventBindings만 매칭하고,
-  // 남의 element는 그냥 통과한다(그 인터프리터의 리스너가 잡는다). 리스너 수 = 인터프리터 수 x
+  // 발화 맥락을 element의 eventBindingKey 속성에 심고 document에 DOM 이벤트 타입별 위임 리스너를 단다.
+  // 인터프리터는 서로 격리라 바인딩/리스너 모두 자기 것 - 키가 인터프리터마다 다른 Symbol이라 리스너는 자기
+  // 바인딩만 읽고, 남의 element는 그냥 통과한다(그 인터프리터의 리스너가 잡는다). 리스너 수 = 인터프리터 수 x
   // 사용 타입 수 - element 수에 비례하지 않아 위임의 목적은 유지된다.
-  eventBindings = new WeakMap<Element, Record<string, TBinding>>();
+  // WeakMap 대신 element 속성에 두는 이유: 1만 행 생성에서 WeakMap에 넣는 비용과 GC 추적 비용이 눈에 띄었다.
+  eventBindingKey: symbol = Symbol("quble event bindings");
   // 내가 document에 단 위임 리스너(DOM 이벤트 타입 -> 리스너). 중복 설치 방지 겸, destroy가
   // removeEventListener로 뗄 때 같은 함수 참조가 필요해 리스너 자체를 보관한다.
   installedDelegates = new Map<string, EventListener>();
@@ -1390,7 +1393,7 @@ export class VM {
   };
 
   // domEvent 타입의 위임 리스너를 document에 (인터프리터당 한 번만) 단다. target -> 조상 순회로
-  // 자기 eventBindings의 첫 바인딩을 찾아 발화하고 멈춘다 - 남의 element는 통과한다(격리).
+  // 자기 eventBindingKey로 심은 첫 바인딩을 찾아 발화하고 멈춘다 - 남의 element는 통과한다(격리).
   ensureDelegate = (domEventName: (typeof DOM_EVENTS)[number]) => {
     if (this.installedDelegates.has(domEventName)) {
       return;
@@ -1398,7 +1401,7 @@ export class VM {
     const listener = (domEventObject: Event) => {
       let node = domEventObject.target;
       while (node && node !== document) {
-        const bound = this.eventBindings.get(node as Element);
+        const bound = (node as unknown as TBindingHolder)[this.eventBindingKey];
         const binding = bound?.[domEventName];
         if (binding) {
           this.dispatch(binding, domEventObject);
@@ -1757,12 +1760,13 @@ export class VM {
         ref: walkStacks.loopIndexStack[2 * i + 1],
       };
     }
-    // element별 리스너 대신 발화 바인딩을 WeakMap에 심고 document 위임을 켠다.
+    // element별 리스너 대신 발화 바인딩을 element 속성에 심고 document 위임을 켠다.
     // 한 element에 DOM 이벤트 타입이 여럿 붙을 수 있어 타입별로 담는다.
-    let bound = this.eventBindings.get(el);
+    const holder = el as unknown as TBindingHolder;
+    let bound = holder[this.eventBindingKey];
     if (!bound) {
       bound = {};
-      this.eventBindings.set(el, bound);
+      holder[this.eventBindingKey] = bound;
     }
     bound[domEvent] = { fullName, payload, contextLeaves, compId, scope, props: null, loopIndices };
     this.ensureDelegate(domEvent);
