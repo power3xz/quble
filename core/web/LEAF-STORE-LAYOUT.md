@@ -93,12 +93,12 @@ freeBySize { 2 -> [10, 4],    2칸짜리 빈 블록이 10번과 4번에 있다
 ```
 (a) 같은 크기 빈 블록이 버킷에 있으면 그 자리를 재사용
 
-    freeBySize { 2 -> [2] }          leaves ["a","b","c","d","e","f"]
-                     ^                              ^^^^^^^^^ 죽은 값
+    freeBySize { 2 -> [2] }          leaves ["a","b",undefined,undefined,"e","f"]
+                     ^                              ^^^^^^^^^^^^^^^^^^^ 빈 자리
     alloc(["X","Y"])  size 2 -> 버킷에서 2를 꺼냄
 
     freeBySize { 2 -> [] }           leaves ["a","b","X","Y","e","f"]
-                                                     ^^^^^^^^^ 그 자리에 덮어씀
+                                                     ^^^^^^^^^ 그 자리에 기록
     반환값 2 (재사용한 시작 leafIndex)
 
 (b) 없으면 leaves 끝에 확보
@@ -126,19 +126,19 @@ freeBySize { 2 -> [10, 4],    2칸짜리 빈 블록이 10번과 4번에 있다
     free(3, 1)   start+size === leaves.length 이므로 꼬리
     leaves ["a","b","c"]      len 3        <- leaves.length = start
 
-중간이면 값을 안 지우고 버킷에 반납한다
+중간이면 값을 지우고 버킷에 반납한다
 
     leaves ["a","b","c","d"]  len 4
     free(1, 1)   중간
-    leaves ["a","b","c","d"]  len 4        <- "b" 그대로 남음(죽은 값)
-    freeBySize { 1 -> [1] }                <- 자리만 기록
+    leaves ["a",undefined,"c","d"]  len 4   <- 값을 지움
+    freeBySize { 1 -> [1] }                <- 자리 기록
 
     다음 alloc(["Z"])이 size 1이라 그 자리를 재사용
-    leaves ["a","Z","c","d"]  len 4        <- 죽은 값 위에 덮어씀(길이 그대로)
+    leaves ["a","Z","c","d"]  len 4        <- 빈 자리에 기록(길이 그대로)
 ```
 
-**중간 회수가 값을 안 지우는 건 의도다.** 그 칸은 버킷이 잡고 있어 아무도 안 읽고,
-다음 alloc이 덮어쓴다. 지우는 건 순수 비용이다.
+**중간 회수가 값을 지우는 이유:** 두면 지운 요소의 값(문자열, 객체)이 그 자리를 다시 쓸 때까지 살아 있다.
+지우는 비용은 1만 행 비우기에서 측정되지 않을 만큼 작다(7dee968).
 
 `free`는 값과 버킷만 만지고, 그 leaf를 읽는 쪽은 안 건드린다. 지우는 회차가 읽던 것은
 `removeBranchAt`(block.ts)이 free 전에 정리한다. 회차 밖의 인덱스 접근 식(`${rows[cursor].title}`)은
