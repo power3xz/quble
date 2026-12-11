@@ -28,8 +28,8 @@ const columnGap = (event, from, to) => {
   return at[to].getBoundingClientRect().left - at[from].getBoundingClientRect().left;
 };
 
-// swapAt은 노드를 안 옮기고 값만 바꿔 맞바꾼 순간 화면이 이미 최종 상태다. 두 컬럼을 상대의 옛
-// 자리로 밀어 두었다가 지우면, .column의 transition이 제자리로 오는 길을 그린다.
+// swapAt은 두 컬럼의 노드를 서로의 자리로 옮겨 맞바꾼 순간 화면이 이미 최종 상태다. 두 컬럼을 자기 옛
+// 자리로 밀어 두었다가 지우면, .column의 transition이 새 자리로 오는 길을 그린다.
 const swapWithSlide = ({ props, swapAt, set }, event, a, b) => {
   const gap = columnGap(event, a, b);
   const column = slots(event)[a].querySelector(".column");
@@ -40,7 +40,7 @@ const swapWithSlide = ({ props, swapAt, set }, event, a, b) => {
       `translate: ${by}px; box-shadow: ${shadow}; z-index: ${layer}; transition: none`,
     );
 
-  // 부호가 뒤집혀 보이는 것은 slideStyle도 컬럼 요소의 필드라 아래 swapAt이 함께 맞바꾸기 때문이다.
+  // slideStyle은 컬럼 요소의 필드라 노드와 함께 옮겨 간다. a 컬럼은 b 자리로 가므로 -gap만큼 밀어 두면 옛 자리에 보인다.
   shift(a, -gap, "0 14px 28px rgba(0,0,0,0.16)", 3);
   shift(b, gap, "0 3px 8px rgba(0,0,0,0.06)", 2);
   swapAt(props.columns, a, b);
@@ -126,8 +126,8 @@ export const handlers = {
     console.log(`컬럼 제거: ${$0}번`);
   },
 
-  // 컬럼 자리 맞바꾸기 - 이웃과 값을 교환한다. 컬럼 요소가 cards 배열을 품으므로 안쪽 @for의
-  // 회차 수까지 따라온다(카드 수가 다른 두 컬럼을 바꿔 보면 보인다). 양끝에서는 상대가 없어 만다.
+  // 컬럼 자리 맞바꾸기 - 이웃과 자리를 바꾼다. 컬럼 요소가 cards 배열을 품으므로 카드들도 컬럼과 함께
+  // 옮겨 간다(카드 수가 다른 두 컬럼을 바꿔 보면 보인다). 양끝에서는 상대가 없어 만다.
   "[$0].CLICK_MOVE_LEFT": (_data, ctx) => {
     const { event, $0 } = ctx;
     if ($0 === 0) {

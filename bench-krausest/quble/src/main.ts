@@ -108,15 +108,8 @@ const handlers = {
     if (ctx.store.rows.length <= 998) {
       return;
     }
-    const first = ctx.store.rows[1].cls;
-    const second = ctx.store.rows[998].cls;
+    // swapAt은 행을 옮기고 각 행은 자기 leaf를 들고 가므로, 선택한 행의 cls leaf(selectedClsLeaf)는 그대로 맞다.
     ctx.swapAt(ctx.store.rows, 1, 998);
-    // swapAt은 leaf 자리는 두고 값을 맞바꾸므로 "danger"가 반대편 leaf로 간다.
-    if (selectedClsLeaf === first) {
-      selectedClsLeaf = second;
-    } else if (selectedClsLeaf === second) {
-      selectedClsLeaf = first;
-    }
   },
   "[$0].SELECT": (_data: unknown, ctx: TCtx) => {
     if (selectedClsLeaf !== undefined) {
