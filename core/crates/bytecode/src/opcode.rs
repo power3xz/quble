@@ -192,6 +192,12 @@ pub enum ExprOp {
     /// 이 식의 입력 하나의 값을 올린다. operand: input_position u8 - `ExprDef::Calc`의 inputs에서의
     /// 위치다. 어느 식인지는 inputs에만 있고, 이 opcode는 그 값이 후위 바이트의 어디에 들어가는지만 정한다.
     LoadInput = 0x22,
+    /// string 둘을 꺼내 구분자로 이어 올린다. 한쪽이 ""면 구분자 없이 다른 쪽을 그대로 올린다.
+    /// operand: 구분자의 const_index u16. class 배열은 구분자 " "로 요소를 잇는다.
+    Join = 0x23,
+    /// bool을 꺼내 true면 상수를, false면 ""을 올린다. operand: const_index u16.
+    /// class 배열의 조건부 요소(`"danger": sel`)가 이것으로 낮춰진다.
+    ConstIf = 0x24,
 }
 
 impl ExprOp {
@@ -224,6 +230,8 @@ impl ExprOp {
             0x20 => ExprOp::FieldAt,
             0x21 => ExprOp::ReadLeaf,
             0x22 => ExprOp::LoadInput,
+            0x23 => ExprOp::Join,
+            0x24 => ExprOp::ConstIf,
             _ => return None,
         })
     }

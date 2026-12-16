@@ -4,12 +4,14 @@ import type { TArrayInfo } from "./array-info.ts";
 import {
   EXPR_ADD,
   EXPR_AND,
+  EXPR_CONST_IF,
   EXPR_DIV,
   EXPR_ELEM_AT,
   EXPR_EQ,
   EXPR_FIELD_AT,
   EXPR_GE,
   EXPR_GT,
+  EXPR_JOIN,
   EXPR_LE,
   EXPR_LOAD_ARRAY_LENGTH,
   EXPR_LOAD_CONST,
@@ -265,6 +267,24 @@ export class ExprEvaluator {
           const leafIndex = exprStack[--sp] as number;
           reads?.push(leafIndex, at);
           result = this.store.get(leafIndex);
+          break;
+        }
+        case EXPR_CONST_IF:
+          result = exprStack[--sp] ? this.constpool[expr[pc] | (expr[pc + 1] << 8)] : "";
+          pc += 2;
+          break;
+        // 한쪽이 비면 구분자 없이 다른 쪽을 올린다 - 빈 요소가 여럿 끼어도 구분자가 겹치지 않는다.
+        case EXPR_JOIN: {
+          const right = exprStack[--sp] as string;
+          const left = exprStack[--sp] as string;
+          if (left === "") {
+            result = right;
+          } else if (right === "") {
+            result = left;
+          } else {
+            result = left + (this.constpool[expr[pc] | (expr[pc + 1] << 8)] as string) + right;
+          }
+          pc += 2;
           break;
         }
         // 이항 - 둘 꺼내 하나 넣는다. 나중에 밀린 것이 오른쪽이라 먼저 꺼내진다.
