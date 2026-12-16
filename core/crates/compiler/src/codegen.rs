@@ -643,7 +643,9 @@ fn push_expr_arg(
 /// 펼친 derived 본문의 이름과 타입을 검사한다. 값은 어디에도 싣지 않는다.
 fn check_derived_body(value: &Expr, props: &[Prop]) -> Result<(), CodegenError> {
     match value {
-        Expr::Lit(..) | Expr::List(..) => {}
+        Expr::Lit(..) => {}
+        // class 배열은 class 속성 값 자리의 문법이다.
+        Expr::List(_, range) => return Err(CodegenErrorKind::ListNotAllowed.at(range.0)),
         Expr::Unary(..) | Expr::Binary(..) | Expr::Ternary(..) => {
             expr_type(value, props, &[])?;
         }

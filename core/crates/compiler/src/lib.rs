@@ -1936,19 +1936,20 @@ mod tests {
         );
     }
 
-    /// derived로 이름 붙인 배열은 사용처에 펼쳐져 직접 쓴 배열과 같다. class 밖에서 쓰면 에러다.
+    /// class 배열은 class 속성 값 자리의 문법이라 derived 본문에 쓰면 에러다. 그 derived를 class에서
+    /// 읽든 어디서도 읽지 않든 같다.
     #[test]
-    fn class_list_from_derived() {
-        let named = compile(
-            r#"component C { props { x: string, c: bool } derived { cls = ["a", x, "b": c] } template { div(class={cls} /) } }"#,
-        );
-        let inline = compile(
-            r#"component C { props { x: string, c: bool } template { div(class={["a", x, "b": c]} /) } }"#,
-        );
-        assert_eq!(named.unwrap(), inline.unwrap());
-
-        let text = r#"component C { props { x: string } derived { cls = ["a", x] } template { p() { ${cls} } } }"#;
-        assert_eq!(error_message(text), "only `class` takes an array");
+    fn derived_body_rejects_list() {
+        for template in ["div(class={cls} /)", "p( /)"] {
+            let src = format!(
+                r#"component C {{ props {{ x: string }} derived {{ cls = ["a", x] }} template {{ {template} }} }}"#
+            );
+            assert_eq!(
+                error_message(&src),
+                "only `class` takes an array",
+                "{template}"
+            );
+        }
     }
 
     /// 조건이 리터럴만으로 참이면 늘 붙는 class로 접는다 - `@if (true)`가 몸체를 펴는 것과 같다.
