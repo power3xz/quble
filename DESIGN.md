@@ -346,9 +346,9 @@ component Card {
   props { title: string, variant: string, priority: string }
 
   template {
-    div(class=["card", {variant}, {priority}]) {
-      h2(class=["title"]) { ${title} }
-      div(class=["card-body"]) {
+    div(class={["card", variant, priority]}) {
+      h2(class={["title"]}) { ${title} }
+      div(class={["card-body"]}) {
         @slot()   // 무기명 슬롯 - children이 들어온다
       }
     }
@@ -360,9 +360,9 @@ component Card {
 
 ```
 MyTodoCard: Card(title="할일 목록" variant="primary" priority="high") {
-  p(class=["description"]) { "오늘 완료해야 할 작업들" }
+  p(class={["description"]}) { "오늘 완료해야 할 작업들" }
   TodoItem(id="1" title="문서 작성" completed=false /)
-  div(class=["card-footer"]) { span() { "총 3개 항목" } }
+  div(class={["card-footer"]}) { span() { "총 3개 항목" } }
 }
 ```
 

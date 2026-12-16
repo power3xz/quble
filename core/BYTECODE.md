@@ -187,6 +187,8 @@ SVG 계열은 없다 - `createElementNS`와 자손 네임스페이스 전파가 
            0x21 ReadLeaf         : -                          // leafIndex를 꺼내 그 leaf의 값
            0x22 LoadInput        : input_position:u8          // 이 식의 입력 하나의 값. 위치는 expr_inputs의
                                                               //   inputs에서의 위치다(#5.4)
+           0x23 Join             : separator:u16              // 두 값을 상수풀의 구분자로 잇는다. 한쪽이 ""면 다른 쪽만 남는다
+           0x24 ConstIf          : const_index:u16            // 조건을 꺼내 참이면 그 상수, 거짓이면 ""
 
   // EXPR_INPUTS - 그래프 섹션. 간선이 있는 계산 식과 삼항만 싣고, 실리지 않은 식은 입력이 없는 계산 식이다.
   //   항목 하나가 식 하나이고, 그 식으로 들어오는 간선을 모두 담는다.
