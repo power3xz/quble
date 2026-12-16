@@ -24,14 +24,15 @@ const run = () => {
     count: 0,
     selected: 2,
     rows: [
-      { id: 1, cls: "" },
-      { id: 2, cls: "odd" },
+      { id: 1, cls: "first" },
+      { id: 2, cls: "" },
     ],
   };
   const inst = compile(qubb)(0)(props, {} as never);
   const host = mount(inst);
   return {
     boxClass: () => (host.querySelector("div") as HTMLElement).className,
+    pClass: () => (host.querySelector("p") as HTMLElement).className,
     itemClasses: () => [...host.querySelectorAll("li")].map((li) => li.className),
     set: (leafIndex: number, v: unknown) => inst.store.set(leafIndex, v),
   };
@@ -55,9 +56,21 @@ test("배열이 읽는 칸이 바뀌면 class가 따라온다", () => {
   assert.equal(boxClass(), "box many");
 });
 
+// 삼항 값 요소, `&&` 조건, 인덱스 접근은 별도 식이라 그 값이 LOAD_INPUT으로 class 식에 들어온다.
+test("별도 식으로 들어오는 요소도 빈 값을 건너뛰고 바뀌면 따라온다", () => {
+  const { pClass, set } = run();
+  assert.equal(pClass(), "t first");
+  set(LEAF.on, true);
+  assert.equal(pClass(), "t yes first");
+  set(LEAF.count, 2);
+  assert.equal(pClass(), "t yes both first");
+  set(LEAF.on, false);
+  assert.equal(pClass(), "t first");
+});
+
 test("@for 안에서 회차마다 자기 값으로 붙고, 바깥 칸이 바뀌면 회차 모두 따라온다", () => {
   const { itemClasses, set } = run();
-  assert.deepEqual(itemClasses(), ["item", "item odd sel"]);
+  assert.deepEqual(itemClasses(), ["item first", "item sel"]);
   set(LEAF.selected, 1);
-  assert.deepEqual(itemClasses(), ["item sel", "item odd"]);
+  assert.deepEqual(itemClasses(), ["item first sel", "item"]);
 });

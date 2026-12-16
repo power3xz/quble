@@ -1890,6 +1890,17 @@ mod tests {
         assert_eq!(error_message(src), "expected string, found number");
     }
 
+    /// bool을 값 요소로 쓰면 에러다 - `"done": done` 대신 `done`을 쓴 실수가 "true" class가 되지 않게.
+    #[test]
+    fn class_list_bool_value_item_errors() {
+        for list in [r#"["a", c]"#, "[c]"] {
+            let src = format!(
+                "component C {{ props {{ c: bool }} template {{ div(class={{{list}}} /) }} }}"
+            );
+            assert_eq!(error_message(&src), "expected string, found bool", "{list}");
+        }
+    }
+
     #[test]
     fn class_list_cond_must_be_bool() {
         let src = r#"component C { props { x: string } template { div(class={["a": x]} /) } }"#;
@@ -1899,11 +1910,45 @@ mod tests {
     /// 조건이 리터럴만으로 거짓이면 그 class는 절대 붙지 않는다 - `@if (false)`와 같은 에러다.
     #[test]
     fn class_list_always_false_cond_errors() {
-        let src = r#"component C { template { div(class={["a", "b": false]} /) } }"#;
-        assert_eq!(
-            error_message(src),
-            "condition is always false: this class is never added"
+        for cond in ["false", "1 > 2", "!true"] {
+            let src = format!(
+                r#"component C {{ template {{ div(class={{["a", "b": {cond}]}} /) }} }}"#
+            );
+            assert_eq!(
+                error_message(&src),
+                "condition is always false: this class is never added",
+                "{cond}"
+            );
+        }
+    }
+
+    /// 요소가 많아 식이 255바이트를 넘으면 다른 식과 같은 에러다. 참조 요소 하나가 LOAD_VAR 3바이트,
+    /// JOIN 3바이트라 44개면 3 + 43 x 6 = 261바이트다.
+    #[test]
+    fn class_list_too_long_errors() {
+        let items = vec!["x"; 44].join(", ");
+        let src = format!(
+            "component C {{ props {{ x: string }} template {{ div(class={{[{items}]}} /) }} }}"
         );
+        assert_eq!(
+            error_message(&src),
+            "an expression is too long: split it into smaller ones"
+        );
+    }
+
+    /// derived로 이름 붙인 배열은 사용처에 펼쳐져 직접 쓴 배열과 같다. class 밖에서 쓰면 에러다.
+    #[test]
+    fn class_list_from_derived() {
+        let named = compile(
+            r#"component C { props { x: string, c: bool } derived { cls = ["a", x, "b": c] } template { div(class={cls} /) } }"#,
+        );
+        let inline = compile(
+            r#"component C { props { x: string, c: bool } template { div(class={["a", x, "b": c]} /) } }"#,
+        );
+        assert_eq!(named.unwrap(), inline.unwrap());
+
+        let text = r#"component C { props { x: string } derived { cls = ["a", x] } template { p() { ${cls} } } }"#;
+        assert_eq!(error_message(text), "only `class` takes an array");
     }
 
     /// 조건이 리터럴만으로 참이면 늘 붙는 class로 접는다 - `@if (true)`가 몸체를 펴는 것과 같다.

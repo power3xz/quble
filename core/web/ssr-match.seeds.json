@@ -13,7 +13,7 @@
       "on": true,
       "count": 2,
       "selected": 1,
-      "rows": [{ "id": 1, "cls": "" }, { "id": 2, "cls": "odd" }]
+      "rows": [{ "id": 1, "cls": "first" }, { "id": 2, "cls": "" }]
     }
   ],
   "swap_dom_state": [{ "tags": ["a", "b", "c"] }],
