@@ -1,7 +1,7 @@
 //! AST -> 바이트코드 Module. 여러 컴포넌트 정의, 합성(컴포넌트 호출), props 변수 보간.
 
 use crate::ast::{
-    BinaryOp, Context, Event, Expr, ForCount, Ident, Lit, LitValue, Node, Prop,
+    BinaryOp, Context, Event, Expr, ForCount, Ident, ListItem, Lit, LitValue, Node, Prop,
     SlotPlaceholderContent, Type, UnaryOp,
 };
 use crate::expr_type::{
@@ -687,15 +687,20 @@ fn is_event_handler_attr(name: &str) -> bool {
 
 /// class 배열 요소를 공백으로 이어 하나의 값으로. ["card", "lg"] -> "card lg".
 /// 요소는 문자열 리터럴만 - 변수가 섞이면 런타임이 합쳐야 하는데 아직 그 길이 없다.
-fn join_class_items(items: &[Expr]) -> Result<String, CodegenError> {
+fn join_class_items(items: &[ListItem]) -> Result<String, CodegenError> {
     let mut parts = Vec::with_capacity(items.len());
     for item in items {
         match item {
-            Expr::Lit(lit, range) => match &lit.value {
+            ListItem::Value(Expr::Lit(lit, range)) => match &lit.value {
                 Lit::Str(s) => parts.push(s.as_str()),
                 _ => return Err(CodegenErrorKind::ClassArrayItemType.at(range.0)),
             },
-            other => return Err(CodegenErrorKind::ClassArrayItemType.at(other.range().0)),
+            ListItem::Value(other) => {
+                return Err(CodegenErrorKind::ClassArrayItemType.at(other.range().0))
+            }
+            ListItem::Cond { value_range, .. } => {
+                return Err(CodegenErrorKind::ClassArrayItemType.at(value_range.0))
+            }
         }
     }
     Ok(parts.join(" "))

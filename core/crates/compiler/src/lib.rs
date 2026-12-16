@@ -827,6 +827,57 @@ mod tests {
         );
     }
 
+    /// `div(class={VALUE})`의 class 값만 파싱해 꺼낸다.
+    fn class_value(value: &str) -> ast::Expr {
+        let src = format!("component C {{ template {{ div(class={{{value}}} /) }} }}");
+        let lexed = lexer::lex(&src).unwrap();
+        let mut source = parse::parse(&lexed, src.len()).unwrap();
+        match source.comps.remove(0).template.remove(0) {
+            Node::Element { mut attrs, .. } => attrs.remove(0).1,
+            other => panic!("요소를 기대했다: {other:?}"),
+        }
+    }
+
+    /// 따옴표 문자열 뒤에 `:`가 오면 조건부 요소다. 나머지는 값 요소다.
+    #[test]
+    fn class_list_parses_cond_items() {
+        assert_eq!(
+            shape(&class_value(r#"["a", x, "b": c, "d": !e,]"#)),
+            r#"["a", x, "b": c, "d": (!e)]"#
+        );
+    }
+
+    /// 삼항은 자기 `:`를 읽어 소비하므로, 요소 자리의 삼항과 조건 자리의 삼항이 요소의 `:`와 섞이지 않는다.
+    #[test]
+    fn class_list_ternary_keeps_its_own_colon() {
+        assert_eq!(
+            shape(&class_value(r#"[c ? "a" : "b", "d": p ? q : r]"#)),
+            r#"[(c ? "a" : "b"), "d": (p ? q : r)]"#
+        );
+    }
+
+    /// 조건부 요소 뒤도 값 요소와 같다 - 콤마가 빠지거나 두 번이면 에러다.
+    #[test]
+    fn class_list_cond_item_needs_one_comma() {
+        let missing = r#"component C { props { c: bool } template { div(class={["a": c "b"]} /) } }"#;
+        assert_eq!(error_message(missing), "expected `,`, found `\"b\"`");
+        let double = r#"component C { props { c: bool } template { div(class={["a": c,, "b"]} /) } }"#;
+        assert_eq!(
+            error_message(double),
+            "expected expression (prop, \"str\", 42, true, `(`, `[`), found `,`"
+        );
+    }
+
+    /// `:`의 왼쪽은 따옴표 문자열만 된다 - 변수(`x`)가 class 이름으로 읽히지 않게 한다.
+    #[test]
+    fn class_list_cond_needs_string_name() {
+        let src = r#"component C { props { x: string, c: bool } template { div(class={[x: c]} /) } }"#;
+        assert_eq!(
+            error_message(src),
+            "expected quoted class name before `:`, found expression"
+        );
+    }
+
     /// `@if (COND)`의 조건식만 파싱해 꺼낸다 - 우선순위/결합이 어떻게 묶였는지 보려는 것.
     fn if_cond(cond: &str) -> ast::Expr {
         let src = format!("component C {{ template {{ @if ({cond}) {{ p( /) }} }} }}");
@@ -851,7 +902,15 @@ mod tests {
                 ast::Lit::Str(s) => format!("\"{s}\""),
             },
             Expr::List(items, _) => {
-                let parts: Vec<String> = items.iter().map(shape).collect();
+                let parts: Vec<String> = items
+                    .iter()
+                    .map(|item| match item {
+                        ast::ListItem::Value(value) => shape(value),
+                        ast::ListItem::Cond { value, cond, .. } => {
+                            format!("\"{value}\": {}", shape(cond))
+                        }
+                    })
+                    .collect();
                 format!("[{}]", parts.join(", "))
             }
             Expr::Unary(op, x, _) => format!("({}{})", op.sym(), shape(x)),

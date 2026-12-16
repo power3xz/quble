@@ -223,8 +223,8 @@ pub enum Expr {
     /// `count` - 이름 하나. 경로는 Field가, 인덱스 접근은 Index가 잇는다.
     Var(String, NodeRange),
     Lit(LitValue, NodeRange),
-    /// `["a", "b"]` - range는 `[`부터 `]`까지.
-    List(Vec<Expr>, NodeRange),
+    /// `["a", x, "b": c]` - range는 `[`부터 `]`까지.
+    List(Vec<ListItem>, NodeRange),
     /// 필드 접근. `.length`가 길이인지 같은 이름의 필드인지는 타입이 갈라서 expr_type이
     /// 정한다(파서는 타입을 모른다). range는 왼쪽 시작부터 필드 이름 끝까지.
     /// a.b -> Field(a, "b")
@@ -255,6 +255,19 @@ impl Expr {
             | Expr::Ternary(_, _, _, r) => *r,
         }
     }
+}
+
+/// 배열 요소 하나. 배열은 class 속성에서만 받는다.
+#[derive(Debug, PartialEq, Clone)]
+pub enum ListItem {
+    /// `"row"`, `row.cls`
+    Value(Expr),
+    /// `"danger": sel` - cond가 참일 때만 value가 붙는다. value_range는 따옴표 문자열의 자리다.
+    Cond {
+        value: String,
+        value_range: NodeRange,
+        cond: Expr,
+    },
 }
 
 /// 단항 연산자. `!done`, `-count`.

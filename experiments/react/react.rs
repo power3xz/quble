@@ -1,7 +1,7 @@
 //! React 산출기(experiments/react/README.md). 평탄화한 컴포넌트를 React 컴포넌트(TSX) 한 모듈로 낸다.
 //! 컴파일러 크레이트가 `experimental-react` feature로 이 파일을 모듈로 끼워 넣는다.
 
-use crate::ast::{BinaryOp, Component, Expr, ForCount, Lit, Node, Type, UnaryOp};
+use crate::ast::{BinaryOp, Component, Expr, ForCount, ListItem, Lit, Node, Type, UnaryOp};
 use crate::dts::type_to_ts;
 use crate::expr_type::{expr_type, path_type};
 use crate::flatten::{flatten, FlatComp, SourceLoader};
@@ -139,7 +139,13 @@ fn static_classes(value: &Expr) -> Option<Vec<String>> {
         _ => None,
     };
     let strings = match value {
-        Expr::List(items, _) => items.iter().map(literal).collect::<Option<Vec<_>>>()?,
+        Expr::List(items, _) => items
+            .iter()
+            .map(|item| match item {
+                ListItem::Value(value) => literal(value),
+                ListItem::Cond { .. } => None,
+            })
+            .collect::<Option<Vec<_>>>()?,
         _ => vec![literal(value)?],
     };
     Some(
@@ -859,7 +865,7 @@ fn attr_value(react_name: &str, value: &Expr, comp: &Component, vars: &[ForVar])
             let joined = items
                 .iter()
                 .map(|item| match item {
-                    Expr::Lit(lit, _) => match &lit.value {
+                    ListItem::Value(Expr::Lit(lit, _)) => match &lit.value {
                         Lit::Str(s) => s.as_str(),
                         _ => unreachable!("codegen이 class 배열을 문자열 리터럴로 거른다"),
                     },
@@ -927,7 +933,14 @@ fn js_expr(expr: &Expr, vars: &[ForVar]) -> String {
         },
         Expr::List(items, _) => format!(
             "[{}]",
-            items.iter().map(js_expr).collect::<Vec<_>>().join(", ")
+            items
+                .iter()
+                .map(|item| match item {
+                    ListItem::Value(value) => js_expr(value),
+                    ListItem::Cond { .. } => unreachable!("codegen이 조건부 요소를 아직 거른다"),
+                })
+                .collect::<Vec<_>>()
+                .join(", ")
         ),
         Expr::Field(base, field, _) => format!("{}.{field}", js_expr(base)),
         // 범위 밖 인덱스는 qubb처럼 RangeError를 낸다.

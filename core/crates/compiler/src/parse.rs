@@ -10,8 +10,8 @@
 //! ATTR    = IDENT = STRING   (콤마 구분 허용)
 
 use crate::ast::{
-    BinaryOp, Component, Context, Derived, Event, Expr, ForCount, Ident, Lit, LitValue, Node, Prop,
-    SlotPlaceholderContent, SourceFile, Type, UnaryOp, Use,
+    BinaryOp, Component, Context, Derived, Event, Expr, ForCount, Ident, ListItem, Lit, LitValue,
+    Node, Prop, SlotPlaceholderContent, SourceFile, Type, UnaryOp, Use,
 };
 use crate::lexer::{Directive, Lexed, Token};
 use crate::src_range::{NodeRange, SrcRange};
@@ -425,12 +425,43 @@ impl<'a> Parser<'a> {
         }
     }
 
-    // LIST = [ (EXPR (, EXPR)* ,?)? ]  - 여는/닫는 대괄호는 부르는 쪽이 소비한다.
+    // LIST = [ (ITEM (, ITEM)* ,?)? ]  - 여는/닫는 대괄호는 부르는 쪽이 소비한다.
+    // ITEM = EXPR | STRING : EXPR
     // 구분자 콤마 필수, 마지막 요소 뒤만 생략 가능(객체 타입 필드와 같은 규칙). 빈 배열도 된다.
-    fn parse_expr_list(&mut self) -> Result<Vec<Expr>, ParseError> {
+    fn parse_expr_list(&mut self) -> Result<Vec<ListItem>, ParseError> {
         let mut items = Vec::new();
         while !matches!(self.peek(), Some(Token::RBracket) | None) {
-            items.push(self.parse_expr()?);
+            let value = self.parse_expr()?;
+            if matches!(self.peek(), Some(Token::Colon)) {
+                // `"danger": sel` - `:`의 왼쪽은 따옴표 문자열만 된다.
+                let (name, value_range) = match value {
+                    Expr::Lit(
+                        LitValue {
+                            value: Lit::Str(name),
+                            ..
+                        },
+                        range,
+                    ) => (name, range),
+                    other => {
+                        let kind = ParseErrorKind::Expected {
+                            want: "quoted class name before `:`".into(),
+                            got: "expression".into(),
+                        };
+                        return Err(ParseError {
+                            kind,
+                            range: other.range().0,
+                        });
+                    }
+                };
+                self.next()?; // :
+                items.push(ListItem::Cond {
+                    value: name,
+                    value_range,
+                    cond: self.parse_expr()?,
+                });
+            } else {
+                items.push(ListItem::Value(value));
+            }
             // 요소 뒤가 ]면 종료(마지막 생략), 아니면 콤마 필수(소비 후 계속).
             // trailing 콤마는 다음 루프에서 ]를 만나 종료한다.
             if matches!(self.peek(), Some(Token::RBracket)) {
