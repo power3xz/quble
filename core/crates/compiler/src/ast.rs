@@ -123,8 +123,8 @@ pub struct Event {
 pub enum Node {
     Element {
         tag: Ident,
-        /// `class="card"`(따옴표 문자열) 또는 `class={x}`(중괄호가 연 식 자리).
-        attrs: Vec<(String, Expr)>,
+        /// `class="card"`(따옴표 문자열), `class={x}`(중괄호가 연 식 자리), `class={["a", x]}`(class 배열).
+        attrs: Vec<(String, AttrValue)>,
         /// `@click:TOGGLE` - (DOM이벤트, 이벤트명). 이 요소가 무엇에 반응해 무슨 이벤트를 쏘나.
         /// DOM 이벤트는 렉서가 닫힌 집합으로 걸러 틀릴 수 없어 위치가 없고, 이벤트명은
         /// events 선언에 없을 수 있어 탓할 자리를 든다.
@@ -223,8 +223,6 @@ pub enum Expr {
     /// `count` - 이름 하나. 경로는 Field가, 인덱스 접근은 Index가 잇는다.
     Var(String, NodeRange),
     Lit(LitValue, NodeRange),
-    /// `["a", x, "b": c]` - range는 `[`부터 `]`까지.
-    List(Vec<ListItem>, NodeRange),
     /// 필드 접근. `.length`가 길이인지 같은 이름의 필드인지는 타입이 갈라서 expr_type이
     /// 정한다(파서는 타입을 모른다). range는 왼쪽 시작부터 필드 이름 끝까지.
     /// a.b -> Field(a, "b")
@@ -247,7 +245,6 @@ impl Expr {
         match self {
             Expr::Var(_, r)
             | Expr::Lit(_, r)
-            | Expr::List(_, r)
             | Expr::Field(_, _, r)
             | Expr::Index(_, _, r)
             | Expr::Unary(_, _, r)
@@ -257,15 +254,28 @@ impl Expr {
     }
 }
 
-/// 배열 요소 하나. 배열은 class 속성에서만 받는다.
+/// 요소 속성 값. class 배열은 class 속성 값 자리에서만 오는 문법이라 식과 따로 둔다.
 #[derive(Debug, PartialEq, Clone)]
-pub enum ListItem {
-    /// `"row"`, `row.cls`
+pub enum AttrValue {
+    Expr(Expr),
+    ClassList(ClassList),
+}
+
+/// `class={["row", x, "on": c]}` - range는 `[`부터 `]`까지.
+#[derive(Debug, PartialEq, Clone)]
+pub struct ClassList {
+    pub items: Vec<ClassItem>,
+    pub range: NodeRange,
+}
+
+#[derive(Debug, PartialEq, Clone)]
+pub enum ClassItem {
+    /// `"row"`, `x`
     Value(Expr),
-    /// `"danger": sel` - cond가 참일 때만 value가 붙는다. value_range는 따옴표 문자열의 자리다.
+    /// `"on": c` - name_range는 따옴표 문자열의 자리다.
     Cond {
-        value: String,
-        value_range: NodeRange,
+        name: String,
+        name_range: NodeRange,
         cond: Expr,
     },
 }

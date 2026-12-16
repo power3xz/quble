@@ -268,7 +268,9 @@ mod tests {
                 assert_eq!(attrs.len(), 1);
                 assert_eq!(attrs[0].0, "class");
                 match &attrs[0].1 {
-                    Expr::Lit(lit, _) => assert_eq!(lit.value, Lit::Str("greeting".to_string())),
+                    ast::AttrValue::Expr(Expr::Lit(lit, _)) => {
+                        assert_eq!(lit.value, Lit::Str("greeting".to_string()))
+                    }
                     other => panic!("expected string literal, got {other:?}"),
                 }
                 assert_eq!(children.len(), 2);
@@ -827,22 +829,34 @@ mod tests {
         );
     }
 
-    /// `div(class={VALUE})`의 class 값만 파싱해 꺼낸다.
-    fn class_value(value: &str) -> ast::Expr {
-        let src = format!("component C {{ template {{ div(class={{{value}}} /) }} }}");
+    /// `div(class={[ITEMS]})`의 class 배열을 파싱해 괄호 표기로 편다.
+    fn class_list_shape(items: &str) -> String {
+        let src = format!("component C {{ template {{ div(class={{[{items}]}} /) }} }}");
         let lexed = lexer::lex(&src).unwrap();
         let mut source = parse::parse(&lexed, src.len()).unwrap();
-        match source.comps.remove(0).template.remove(0) {
-            Node::Element { mut attrs, .. } => attrs.remove(0).1,
+        let list = match source.comps.remove(0).template.remove(0) {
+            Node::Element { mut attrs, .. } => match attrs.remove(0).1 {
+                ast::AttrValue::ClassList(list) => list,
+                other => panic!("class 배열을 기대했다: {other:?}"),
+            },
             other => panic!("요소를 기대했다: {other:?}"),
-        }
+        };
+        let parts: Vec<String> = list
+            .items
+            .iter()
+            .map(|item| match item {
+                ast::ClassItem::Value(value) => shape(value),
+                ast::ClassItem::Cond { name, cond, .. } => format!("\"{name}\": {}", shape(cond)),
+            })
+            .collect();
+        format!("[{}]", parts.join(", "))
     }
 
     /// 따옴표 문자열 뒤에 `:`가 오면 조건부 요소다. 나머지는 값 요소다.
     #[test]
     fn class_list_parses_cond_items() {
         assert_eq!(
-            shape(&class_value(r#"["a", x, "b": c, "d": !e,]"#)),
+            class_list_shape(r#""a", x, "b": c, "d": !e,"#),
             r#"["a", x, "b": c, "d": (!e)]"#
         );
     }
@@ -851,7 +865,7 @@ mod tests {
     #[test]
     fn class_list_ternary_keeps_its_own_colon() {
         assert_eq!(
-            shape(&class_value(r#"[c ? "a" : "b", "d": p ? q : r]"#)),
+            class_list_shape(r#"c ? "a" : "b", "d": p ? q : r"#),
             r#"[(c ? "a" : "b"), "d": (p ? q : r)]"#
         );
     }
@@ -860,12 +874,52 @@ mod tests {
     #[test]
     fn class_list_cond_item_needs_one_comma() {
         let missing = r#"component C { props { c: bool } template { div(class={["a": c "b"]} /) } }"#;
-        assert_eq!(error_message(missing), "expected `,`, found `\"b\"`");
+        assert_eq!(error_message(missing), "expected `,` or `]`, found `\"b\"`");
         let double = r#"component C { props { c: bool } template { div(class={["a": c,, "b"]} /) } }"#;
         assert_eq!(
             error_message(double),
-            "expected expression (prop, \"str\", 42, true, `(`, `[`), found `,`"
+            "expected class item or `]`, found `,`"
         );
+    }
+
+    /// 닫히지 않은 class 배열은 `]`가 와야 할 자리의 토큰을 탓한다.
+    #[test]
+    fn class_list_unclosed_errors() {
+        let cases = [
+            // 요소 뒤에 `,`도 `]`도 없이 `}`
+            (r#"div(class={["a" } /)"#, "expected `,` or `]`, found `}`", "}"),
+            // trailing 콤마 뒤에 요소도 `]`도 없이 `}`
+            (r#"div(class={["a", } /)"#, "expected class item or `]`, found `}`", "}"),
+            // `]`는 있는데 `}`가 없다
+            (r#"div(class={["a"] /)"#, "expected `}`, found `/`", "/"),
+        ];
+        for (template, message, snippet) in cases {
+            let src = format!("component C {{ template {{ {template} }} }}");
+            assert_eq!(error_message(&src), message, "{template}");
+            assert_eq!(error_snippet(&src), snippet, "{template}");
+        }
+        // 파일이 배열 안에서 끝난다.
+        let eof = r#"component C { template { div(class={["a""#;
+        assert_eq!(error_message(eof), "expected `,` or `]`, found end of source");
+    }
+
+    /// class 배열은 class 속성 값 자리의 문법이다. 다른 자리의 `[`는 그 자리에서 문법 에러다.
+    #[test]
+    fn bracket_outside_class_value_is_syntax_error() {
+        let expected = "expected expression (prop, \"str\", 42, true, `(`), found `[`";
+        for (decls, template) in [
+            (r#"derived { cls = ["a"] }"#, "p( /)"),
+            ("", r#"div(title={["a"]} /)"#),
+            ("", r#"p() { ${["a"]} }"#),
+            ("", r#"div(class={c ? ["a"] : ""} /)"#),
+            ("", r#"@if (["a"]) { p( /) }"#),
+        ] {
+            let src = format!(
+                "component C {{ props {{ c: bool }} {decls} template {{ {template} }} }}"
+            );
+            assert_eq!(error_message(&src), expected, "{decls} {template}");
+            assert_eq!(error_snippet(&src), "[", "{decls} {template}");
+        }
     }
 
     /// `:`의 왼쪽은 따옴표 문자열만 된다 - 변수(`x`)가 class 이름으로 읽히지 않게 한다.
@@ -901,18 +955,6 @@ mod tests {
                 ast::Lit::Bool(b) => format!("{b}"),
                 ast::Lit::Str(s) => format!("\"{s}\""),
             },
-            Expr::List(items, _) => {
-                let parts: Vec<String> = items
-                    .iter()
-                    .map(|item| match item {
-                        ast::ListItem::Value(value) => shape(value),
-                        ast::ListItem::Cond { value, cond, .. } => {
-                            format!("\"{value}\": {}", shape(cond))
-                        }
-                    })
-                    .collect();
-                format!("[{}]", parts.join(", "))
-            }
             Expr::Unary(op, x, _) => format!("({}{})", op.sym(), shape(x)),
             Expr::Binary(op, l, r, _) => {
                 format!("({} {} {})", shape(l), op.sym(), shape(r))
@@ -1720,7 +1762,7 @@ mod tests {
     #[test]
     fn class_array_needs_comma_between_items() {
         let msg = error_message(r#"component C { template { div(class={["a" "b"]} /) } }"#);
-        assert_eq!(msg, "expected `,`, found `\"b\"`");
+        assert_eq!(msg, "expected `,` or `]`, found `\"b\"`");
     }
 
     #[test]
@@ -1743,7 +1785,7 @@ mod tests {
     fn array_on_non_class_attr_errors() {
         assert_eq!(
             error_message(r#"component C { template { div(id={["a"]} /) } }"#),
-            "only `class` takes an array"
+            "expected expression (prop, \"str\", 42, true, `(`), found `[`"
         );
     }
 
@@ -1934,22 +1976,6 @@ mod tests {
             error_message(&src),
             "an expression is too long: split it into smaller ones"
         );
-    }
-
-    /// class 배열은 class 속성 값 자리의 문법이라 derived 본문에 쓰면 에러다. 그 derived를 class에서
-    /// 읽든 어디서도 읽지 않든 같다.
-    #[test]
-    fn derived_body_rejects_list() {
-        for template in ["div(class={cls} /)", "p( /)"] {
-            let src = format!(
-                r#"component C {{ props {{ x: string }} derived {{ cls = ["a", x] }} template {{ {template} }} }}"#
-            );
-            assert_eq!(
-                error_message(&src),
-                "only `class` takes an array",
-                "{template}"
-            );
-        }
     }
 
     /// 조건이 리터럴만으로 참이면 늘 붙는 class로 접는다 - `@if (true)`가 몸체를 펴는 것과 같다.
@@ -4693,16 +4719,11 @@ component B { props { a: A } template { div( /) } }"#;
             component C { template { Card(tags={["a"]} /) } }
             component Card { props { tags: string[] } template { p( /) } }
         "#;
-        assert!(matches!(
-            compile(src),
-            Err(CompileError::Codegen(flatten::Sourced {
-                err: codegen::CodegenError {
-                    kind: codegen::CodegenErrorKind::UnsupportedValueExpr,
-                    ..
-                },
-                ..
-            }))
-        ));
+        assert_eq!(
+            error_message(src),
+            "expected expression (prop, \"str\", 42, true, `(`), found `[`"
+        );
+        assert_eq!(error_snippet(src), "[");
     }
 
     /// def 하나의 코드 구간(테스트용). 슬롯은 사용쪽(부모)/정의쪽(자식) 코드가 갈려 둘 다 봐야 한다.

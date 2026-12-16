@@ -247,8 +247,6 @@ fn value_type(v: &Expr, props: &[Prop]) -> String {
         Expr::Var(..) | Expr::Field(..) | Expr::Index(..) => {
             ts_or_unknown(path_type(v, props, &[]))
         }
-        // 배열은 이 자리에서 codegen이 거른다.
-        Expr::List(..) => "unknown".to_string(),
     }
 }
 
