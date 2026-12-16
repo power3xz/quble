@@ -300,7 +300,12 @@ const scanQubc: TScanner = (text) => {
     // SYNTAX.md가 따옴표로 구분한다. 화면에서는 둘 다 문자열로 둔다.
     if (c === '"' || c === "'") {
       const string = readString(text, i);
-      tokens.push({ text: string, cls: cls("string") });
+      // class 배열의 조건부 class 이름(`["row", "on": c]`의 "on"). `[`나 `,` 뒤라 삼항의 참 갈래와 구별된다.
+      const isClassName =
+        valueDepth > 0 &&
+        ["[", ","].includes(previousNonSpace(text, i)) &&
+        nextNonSpace(text, i + string.length) === ":";
+      tokens.push({ text: string, cls: cls(isClassName ? "property" : "string") });
       i += string.length;
       continue;
     }
