@@ -1,5 +1,21 @@
 {
   "for_nested_scope": [{ "n": 2, "m": 3 }],
+  "class_list": [
+    {
+      "extra": "",
+      "on": false,
+      "count": 0,
+      "selected": 2,
+      "rows": [{ "id": 1, "cls": "" }, { "id": 2, "cls": "odd" }]
+    },
+    {
+      "extra": "wide",
+      "on": true,
+      "count": 2,
+      "selected": 1,
+      "rows": [{ "id": 1, "cls": "" }, { "id": 2, "cls": "odd" }]
+    }
+  ],
   "swap_dom_state": [{ "tags": ["a", "b", "c"] }],
   "swap_node_move": [
     {

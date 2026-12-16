@@ -1,0 +1,11 @@
+component ClassList {
+  props { extra: string, on: bool, count: number, selected: number, rows: { id: number, cls: string }[] }
+  template {
+    div(class={["box", extra, "on": on, "many": count > 1]}) { "x" }
+    ul() {
+      @for (row of rows) {
+        li(class={["item", row.cls, "sel": row.id == selected]}) { ${row.id} }
+      }
+    }
+  }
+}

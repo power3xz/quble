@@ -82,8 +82,8 @@ pub enum CodegenErrorKind {
     AttrValueNotString,
     /// 배열이 안 되는 자리에 배열이 왔다. 지금 배열을 받는 건 class 속성뿐이다.
     ListNotAllowed,
-    /// class 배열 요소가 문자열 리터럴이 아니다(`class={["a", x]}`). 변수 섞기는 아직 안 된다.
-    ClassArrayItemType,
+    /// class 배열에서 조건이 늘 거짓인 요소. `"a": false`, `"a": 1 > 2`
+    ConstantFalseClassCondition,
     /// `on`으로 시작하는 이벤트 핸들러 속성(`onclick`, `onerror`)이 왔다. 값이 JS로 실행되는
     /// 속성이라 값이 런타임 문자열이면 XSS가 된다. 이벤트는 `@click:EVENT`로 받는다.
     EventHandlerAttr(String),
@@ -188,8 +188,8 @@ impl std::fmt::Display for CodegenErrorKind {
             CodegenErrorKind::ListNotAllowed => {
                 write!(f, "only `class` takes an array")
             }
-            CodegenErrorKind::ClassArrayItemType => {
-                write!(f, "class array takes string literals")
+            CodegenErrorKind::ConstantFalseClassCondition => {
+                write!(f, "condition is always false: this class is never added")
             }
             CodegenErrorKind::EventHandlerAttr(name) => {
                 write!(
@@ -685,25 +685,85 @@ fn is_event_handler_attr(name: &str) -> bool {
     name.get(..2).is_some_and(|p| p.eq_ignore_ascii_case("on"))
 }
 
-/// class 배열 요소를 공백으로 이어 하나의 값으로. ["card", "lg"] -> "card lg".
-/// 요소는 문자열 리터럴만 - 변수가 섞이면 런타임이 합쳐야 하는데 아직 그 길이 없다.
-fn join_class_items(items: &[ListItem]) -> Result<String, CodegenError> {
-    let mut parts = Vec::with_capacity(items.len());
+/// class 배열의 타입 검사. 값 요소는 string, 조건은 bool이다.
+fn check_class_list(
+    items: &[ListItem],
+    props: &[Prop],
+    for_vars: &[ForVar],
+) -> Result<(), CodegenError> {
     for item in items {
         match item {
-            ListItem::Value(Expr::Lit(lit, range)) => match &lit.value {
-                Lit::Str(s) => parts.push(s.as_str()),
-                _ => return Err(CodegenErrorKind::ClassArrayItemType.at(range.0)),
-            },
-            ListItem::Value(other) => {
-                return Err(CodegenErrorKind::ClassArrayItemType.at(other.range().0))
-            }
-            ListItem::Cond { value_range, .. } => {
-                return Err(CodegenErrorKind::ClassArrayItemType.at(value_range.0))
+            ListItem::Value(value) => require_expr_type(value, &[Type::String], props, for_vars)?,
+            ListItem::Cond { cond, .. } => {
+                require_expr_type(cond, &[Type::Bool], props, for_vars)?;
+                if matches!(fold_expr(cond), Some(Folded::Bool(false))) {
+                    return Err(CodegenErrorKind::ConstantFalseClassCondition.at(cond.range().0));
+                }
             }
         }
     }
-    Ok(parts.join(" "))
+    Ok(())
+}
+
+/// 요소가 모두 리터럴로 접히면 빈 값을 건너뛰고 공백으로 이은 문자열. 참조가 하나라도 있으면 None.
+/// `["", "a", "b": true]` -> "a b"
+fn static_class_list(items: &[ListItem]) -> Option<String> {
+    let mut parts = Vec::with_capacity(items.len());
+    for item in items {
+        let part = match item {
+            ListItem::Value(value) => match fold_expr(value)? {
+                Folded::Str(s) => s,
+                _ => unreachable!("check_class_list가 string으로 검사한 요소"),
+            },
+            // 접히는 조건은 참뿐이다 - 거짓은 check_class_list가 막았다.
+            ListItem::Cond { value, cond, .. } => {
+                fold_expr(cond)?;
+                value.clone()
+            }
+        };
+        if !part.is_empty() {
+            parts.push(part);
+        }
+    }
+    Some(parts.join(" "))
+}
+
+/// 참조가 섞인 class 배열을 식 하나로 싣는다. 둘째 요소부터 `JOIN " "`으로 잇는다.
+/// `["a", x, "b": c]` -> LOAD_CONST "a", LOAD_VAR x, JOIN " ", LOAD_VAR c, CONST_IF "b", JOIN " "
+fn intern_class_list(
+    items: &[ListItem],
+    props: &[Prop],
+    for_vars: &[ForVar],
+    pool: &mut ConstPool,
+    exprs: &mut Vec<ExprDef>,
+    at: SrcRange,
+) -> Result<u8, CodegenError> {
+    let mut code = Vec::new();
+    let mut inputs = Vec::new();
+    let separator = pool.intern_str(" ");
+    for (i, item) in items.iter().enumerate() {
+        match item {
+            ListItem::Value(value) => {
+                emit_expr_postfix(value, props, for_vars, pool, exprs, &mut inputs, &mut code)?
+            }
+            ListItem::Cond { value, cond, .. } => {
+                let value_index = pool.intern_str(value);
+                // 접히는 조건은 참뿐이라 늘 붙는 값으로 올린다.
+                if fold_expr(cond).is_some() {
+                    code.push(ExprOp::LoadConst as u8);
+                } else {
+                    emit_expr_postfix(cond, props, for_vars, pool, exprs, &mut inputs, &mut code)?;
+                    code.push(ExprOp::ConstIf as u8);
+                }
+                code.extend_from_slice(&value_index.to_le_bytes());
+            }
+        }
+        if i > 0 {
+            code.push(ExprOp::Join as u8);
+            code.extend_from_slice(&separator.to_le_bytes());
+        }
+    }
+    intern_expr_def(exprs, ExprDef::Calc { code, inputs }, at)
 }
 
 /// 리터럴의 quble 타입. 리터럴은 스칼라라 Bool/Number/String 중 하나(intern은 모두 Scalar 엔트리).
@@ -1291,17 +1351,49 @@ fn emit_node(
                     );
                 }
                 // DOM 속성값은 문자열이라 리터럴은 Str만 온다 - 숫자/불리언은 갈 곳이 없다.
-                // 배열은 class에서만 오고, 컴파일타임에 공백으로 이어 같은 정적 값이 된다.
+                // 배열은 class에서만 온다. 값 요소 하나뿐이면 그 요소를 값으로 쓴 것과 같다.
+                // `class={[a]}` -> `class={a}`
+                let value = match value {
+                    Expr::List(items, range) => {
+                        if name != "class" {
+                            return Err(CodegenErrorKind::ListNotAllowed.at(range.0));
+                        }
+                        check_class_list(items, props, for_scope.for_vars)?;
+                        match items.as_slice() {
+                            [ListItem::Value(single)] => single,
+                            _ => value,
+                        }
+                    }
+                    _ => value,
+                };
+                // 요소가 모두 리터럴이면 정적 값이고, 참조가 섞이면 식 하나다.
                 let static_str = match value {
                     Expr::Lit(lit, range) => match &lit.value {
                         Lit::Str(s) => Some(s.clone()),
                         _ => return Err(CodegenErrorKind::AttrValueNotString.at(range.0)),
                     },
                     Expr::List(items, range) => {
-                        if name != "class" {
-                            return Err(CodegenErrorKind::ListNotAllowed.at(range.0));
+                        if let Some(s) = static_class_list(items) {
+                            Some(s)
+                        } else {
+                            let index = intern_class_list(
+                                items,
+                                props,
+                                for_scope.for_vars,
+                                pool,
+                                exprs,
+                                range.0,
+                            )?;
+                            let (op, name_operand) = match bytecode::attrs::attr_id(name) {
+                                Some(global_id) => (Op::AttrGExpr, global_id),
+                                None => (Op::AttrLExpr, pool.intern_str(name)),
+                            };
+                            code.push(op as u8);
+                            code.extend_from_slice(&name_operand.to_le_bytes());
+                            code.push(index);
+                            creates_expr_instance = true;
+                            continue;
                         }
-                        Some(join_class_items(items)?)
                     }
                     _ => None,
                 };

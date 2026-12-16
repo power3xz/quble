@@ -1807,11 +1807,131 @@ mod tests {
         assert!(compile(src).is_ok());
     }
 
-    /// 요소에 변수를 섞는 건 아직 안 된다 - 런타임 합치기가 없다.
+    /// class 배열 하나를 단 div를 컴파일한 모듈. props의 슬롯은 x(0), n(1), c(2) 순이다.
+    fn class_module(value: &str) -> bytecode::Module {
+        compile_template(
+            "x: string, n: number, c: bool",
+            &format!("div(class={{{value}}} /)"),
+        )
+    }
+
+    /// 상수풀에서 문자열 s의 번호를 operand 바이트(u16 little endian)로.
+    fn const_bytes(module: &bytecode::Module, s: &str) -> [u8; 2] {
+        match const_operand(module, Const::Str(s.to_string())) {
+            bytecode::TernaryOperand::Const(index) => index.to_le_bytes(),
+            other => unreachable!("const_operand는 Const만 낸다: {other:?}"),
+        }
+    }
+
+    /// 변수가 섞인 class 배열은 식 하나다. 요소를 차례로 올리고 둘째 요소부터 JOIN " "으로 잇는다.
+    /// 조건부 요소는 조건 뒤에 CONST_IF가 붙는다.
     #[test]
-    fn class_array_with_var_item_errors() {
-        let src = r#"component C { props { x: string } template { div(class={["a", x]} /) } }"#;
-        assert_eq!(error_message(src), "class array takes string literals");
+    fn class_list_with_vars_is_one_expr() {
+        use bytecode::ExprOp;
+        let module = class_module(r#"["a", x, "b": c]"#);
+        let [a, space, b] = ["a", " ", "b"].map(|s| const_bytes(&module, s));
+        #[rustfmt::skip]
+        let code = vec![
+            ExprOp::LoadConst as u8, a[0], a[1],
+            ExprOp::LoadVar as u8, 0, 0,
+            ExprOp::Join as u8, space[0], space[1],
+            ExprOp::LoadVar as u8, 2, 0,
+            ExprOp::ConstIf as u8, b[0], b[1],
+            ExprOp::Join as u8, space[0], space[1],
+        ];
+        assert_eq!(module.def(0).unwrap().exprs, vec![calc(code)]);
+    }
+
+    /// 값 요소 하나뿐인 배열은 그 요소를 값으로 쓴 것과 같다. 참조 하나는 식 없이 leaf를 구독한다.
+    #[test]
+    fn class_list_single_value_is_plain_value() {
+        let src = |value: &str| {
+            format!("component C {{ props {{ x: string, c: bool }} template {{ div(class={{{value}}} /) }} }}")
+        };
+        for (list, plain) in [
+            ("[x]", "x"),
+            (r#"[c ? "a" : "b"]"#, r#"c ? "a" : "b""#),
+        ] {
+            assert_eq!(
+                compile(&src(list)).unwrap(),
+                compile(&src(plain)).unwrap(),
+                "{list}"
+            );
+        }
+    }
+
+    /// 값 요소 하나뿐이어도 class 배열 요소라 string만 된다.
+    #[test]
+    fn class_list_single_value_must_be_string() {
+        let src = r#"component C { props { n: number } template { div(class={[n]} /) } }"#;
+        assert_eq!(error_message(src), "expected string, found number");
+    }
+
+    /// 조건에는 bool 식이 온다. 요소가 하나면 JOIN이 없다.
+    #[test]
+    fn class_list_cond_takes_bool_expr() {
+        use bytecode::ExprOp;
+        let module = class_module(r#"["a": n > 0]"#);
+        let a = const_bytes(&module, "a");
+        #[rustfmt::skip]
+        let code = vec![
+            ExprOp::LoadVar as u8, 1, 0,
+            ExprOp::LoadSmallInt as u8, 0,
+            ExprOp::Gt as u8,
+            ExprOp::ConstIf as u8, a[0], a[1],
+        ];
+        assert_eq!(module.def(0).unwrap().exprs, vec![calc(code)]);
+    }
+
+    /// 값 요소는 string만 된다 - 숫자 하나는 class 이름이 될 수 없다.
+    #[test]
+    fn class_list_value_item_must_be_string() {
+        let src = r#"component C { props { n: number } template { div(class={["a", n]} /) } }"#;
+        assert_eq!(error_message(src), "expected string, found number");
+    }
+
+    #[test]
+    fn class_list_cond_must_be_bool() {
+        let src = r#"component C { props { x: string } template { div(class={["a": x]} /) } }"#;
+        assert_eq!(error_message(src), "expected bool, found string");
+    }
+
+    /// 조건이 리터럴만으로 거짓이면 그 class는 절대 붙지 않는다 - `@if (false)`와 같은 에러다.
+    #[test]
+    fn class_list_always_false_cond_errors() {
+        let src = r#"component C { template { div(class={["a", "b": false]} /) } }"#;
+        assert_eq!(
+            error_message(src),
+            "condition is always false: this class is never added"
+        );
+    }
+
+    /// 조건이 리터럴만으로 참이면 늘 붙는 class로 접는다 - `@if (true)`가 몸체를 펴는 것과 같다.
+    #[test]
+    fn class_list_always_true_cond_folds() {
+        use bytecode::ExprOp;
+        let folded = compile(r#"component C { template { div(class={["a", "b": !false]} /) } }"#);
+        let plain = compile(r#"component C { template { div(class="a b" /) } }"#);
+        assert_eq!(folded.unwrap(), plain.unwrap());
+
+        // 변수가 섞여도 접힌 조건부 요소는 상수로 올린다.
+        let module = class_module(r#"[x, "b": true]"#);
+        let [b, space] = ["b", " "].map(|s| const_bytes(&module, s));
+        #[rustfmt::skip]
+        let code = vec![
+            ExprOp::LoadVar as u8, 0, 0,
+            ExprOp::LoadConst as u8, b[0], b[1],
+            ExprOp::Join as u8, space[0], space[1],
+        ];
+        assert_eq!(module.def(0).unwrap().exprs, vec![calc(code)]);
+    }
+
+    /// 정적으로 접히는 배열도 빈 값은 건너뛴다 - 변수가 섞인 배열의 JOIN과 결과가 같아야 한다.
+    #[test]
+    fn class_array_skips_empty_literal() {
+        let skipped = compile(r#"component C { template { div(class={["", "a", "", "b", ""]} /) } }"#);
+        let plain = compile(r#"component C { template { div(class="a b" /) } }"#);
+        assert_eq!(skipped.unwrap(), plain.unwrap());
     }
 
     #[test]

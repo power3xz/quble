@@ -805,6 +805,27 @@ impl Renderer<'_> {
                     let leaf = pop(&mut stack).num() as usize;
                     self.store.leaves[leaf].clone()
                 }
+                ExprOp::ConstIf => {
+                    let index = u16::from_le_bytes([code[pc], code[pc + 1]]);
+                    pc += 2;
+                    match pop(&mut stack).truthy() {
+                        true => Val::from_const(self.module.pool.get(index).expect("상수풀")),
+                        false => Val::Str(String::new()),
+                    }
+                }
+                // 한쪽이 비면 구분자 없이 다른 쪽을 올린다 - 빈 요소가 여럿 끼어도 구분자가 겹치지 않는다.
+                ExprOp::Join => {
+                    let index = u16::from_le_bytes([code[pc], code[pc + 1]]);
+                    pc += 2;
+                    let right = pop(&mut stack).dom_string();
+                    let left = pop(&mut stack).dom_string();
+                    let separator = Val::from_const(self.module.pool.get(index).expect("상수풀"));
+                    match (left.is_empty(), right.is_empty()) {
+                        (true, _) => Val::Str(right),
+                        (_, true) => Val::Str(left),
+                        _ => Val::Str(left + &separator.dom_string() + &right),
+                    }
+                }
                 binary => {
                     let right = pop(&mut stack);
                     let left = pop(&mut stack);
@@ -1077,6 +1098,26 @@ mod tests {
             text.replace_range(open..close, "");
         }
         text
+    }
+
+    /// 소스를 컴파일해 data로 렌더하고, 첫 `class="..."`의 값을 돌려준다.
+    fn class_attr(src: &str, data: &str) -> String {
+        let out = compiler::compile_src("entry", src, &(|_: &str, _: &str| None)).expect("컴파일");
+        let html = render(&out.bytecode, data, &[]).expect("렌더").html;
+        let start = html.find("class=\"").expect("class=\"") + "class=\"".len();
+        let end = html[start..].find('"').expect("닫는 따옴표") + start;
+        html[start..end].to_string()
+    }
+
+    /// class 배열은 빈 값을 건너뛰고 공백 하나로 잇는다. 조건부 요소는 조건이 참일 때만 붙는다.
+    #[test]
+    fn class_list_joins_non_empty_items() {
+        let src = r#"
+            component C { props { x: string, c: bool } template { div(class={["row", x, "on": c]} /) } }
+        "#;
+        assert_eq!(class_attr(src, r#"{"x":"","c":true}"#), "row on");
+        assert_eq!(class_attr(src, r#"{"x":"m","c":false}"#), "row m");
+        assert_eq!(class_attr(src, r#"{"x":"m","c":true}"#), "row m on");
     }
 
     /// 식으로 넘긴 합성 인자는 부모가 평가한 값을 자식이 읽는다(PUSH_EXPR).
