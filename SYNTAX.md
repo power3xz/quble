@@ -118,7 +118,8 @@ contexts {
 `ContextName { key: EXPR, ... }`. 각 컨텍스트는 자기 이름공간을 가진다. 값에는 리터럴과
 props 참조(`assignee`, `priority`)가 오며, **객체 prop을 통째로** 넘길 수도 있다(events
 페이로드와 같음 - `PlanContext { plan, general }`의 `general`이 객체면 핸들러가
-`context.PlanContext.general`을 중첩 객체로 받는다). `@with`로 활성화된다.
+`context.PlanContext.general`을 중첩 객체로 받는다). `@with`로 활성화된다. 필드 사이 쉼표는
+**필수**이고 마지막 필드 뒤는 생략하거나 trailing 쉼표를 둔다.
 
 ### 2.4 `events`
 
@@ -135,6 +136,8 @@ events {
 - 단축 `id` (= `id: id`)
 - `key: EXPR` (`completed: !completed`, `timestamp: Date.now()`)
 - 리터럴 `confirmRequired: true`
+
+필드 사이 쉼표는 **필수**이고 마지막 필드 뒤는 생략하거나 trailing 쉼표를 둔다.
 
 페이로드 값은 **스칼라뿐 아니라 객체 prop을 통째로** 넘길 수 있다 - `SAVE({ heading, general })`에서
 `general`이 객체 prop(`{ open, a, b }`)이면 핸들러는 `data.general`을 그 중첩 객체로 받는다. 값 자리에
@@ -164,10 +167,16 @@ span() { "담당자: ${assignee}" }            // 문자열 안 보간 허용
 
 - 속성은 공백 구분: `Badge(text={tag} variant="outline" @click:TAG_CLICK)`
 - 속성 값: 문자열 `"..."` 또는 표현식 `{EXPR}` (#5)
-- 클래스 배열: `div(class={["card", "lg"]})` - 공백으로 이어 `class="card lg"`가 된다.
-  배열을 받는 속성은 **class뿐**이고(여러 값이 붙는 속성이 그것뿐이다), 요소는 **문자열
-  리터럴만** 온다(변수 섞기는 아직 - ROADMAP 동적 class 배열). 빈 배열은 `class=""`다.
-  구분자 콤마는 필수, 마지막 요소 뒤만 생략 가능(#2.1 객체 타입 필드와 같은 규칙).
+- 클래스 배열: class 속성 값 자리에서만 쓰는 문법이다. 다른 자리의 `[`는 문법 에러다.
+  `div(class={["row", row.cls, "danger": sel, "is-open": count > 0]})`
+  - `"row"` - 큰따옴표 문자열은 늘 붙는 class.
+  - `row.cls` - 따옴표 없는 요소는 string 식이고 그 값이 class가 된다. number, bool은 에러.
+  - `"danger": sel` - 큰따옴표 문자열 뒤에 `:`와 bool 식을 두면 조건부 class다. 식이 참일 때만
+    붙는다. 리터럴만으로 늘 거짓인 조건(`false`, `1 > 2`)은 에러이고, 늘 참인 조건(`true`,
+    `2 > 1`)은 늘 붙는 class와 같다.
+  - 요소 사이에 공백 하나를 넣어 잇는다. 빈 값인 요소는 건너뛰어 그 자리에 공백이 생기지 않는다.
+    요소 값 안의 공백은 그대로 둔다. 빈 배열은 `class=""`다.
+  - 구분자 콤마는 필수다. 마지막 요소 뒤에는 콤마를 둬도 되고 생략해도 된다.
 
 ### 3.1.1 self-close (자식 없는 요소)
 

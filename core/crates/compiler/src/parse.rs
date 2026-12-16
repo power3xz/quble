@@ -10,8 +10,8 @@
 //! ATTR    = IDENT = STRING   (콤마 구분 허용)
 
 use crate::ast::{
-    BinaryOp, Component, Context, Derived, Event, Expr, ForCount, Ident, Lit, LitValue, Node, Prop,
-    SlotPlaceholderContent, SourceFile, Type, UnaryOp, Use,
+    AttrValue, BinaryOp, ClassItem, ClassList, Component, Context, Derived, Event, Expr, ForCount,
+    Ident, Lit, LitValue, Node, Prop, SlotPlaceholderContent, SourceFile, Type, UnaryOp, Use,
 };
 use crate::lexer::{Directive, Lexed, Token};
 use crate::src_range::{NodeRange, SrcRange};
@@ -405,19 +405,9 @@ impl<'a> Parser<'a> {
                 let lit = self.parse_lit_value()?;
                 Ok(Expr::Lit(lit, NodeRange(self.just_read())))
             }
-            Some(Token::LBracket) => {
-                self.next()?; // [
-                let items = self.parse_expr_list()?;
-                self.expect(&Token::RBracket)?;
-                let range = NodeRange(SrcRange {
-                    start: start.start,
-                    end: self.just_read().end,
-                });
-                Ok(Expr::List(items, range))
-            }
             got => {
                 let kind = ParseErrorKind::Expected {
-                    want: "expression (prop, \"str\", 42, true, `(`, `[`)".into(),
+                    want: "expression (prop, \"str\", 42, true, `(`)".into(),
                     got: shown(got),
                 };
                 Err(self.err_here(kind))
@@ -425,20 +415,100 @@ impl<'a> Parser<'a> {
         }
     }
 
-    // LIST = [ (EXPR (, EXPR)* ,?)? ]  - 여는/닫는 대괄호는 부르는 쪽이 소비한다.
+    // CLASS_LIST = [ (ITEM (, ITEM)* ,?)? ]
+    // ITEM = EXPR | STRING : EXPR
     // 구분자 콤마 필수, 마지막 요소 뒤만 생략 가능(객체 타입 필드와 같은 규칙). 빈 배열도 된다.
-    fn parse_expr_list(&mut self) -> Result<Vec<Expr>, ParseError> {
+    fn parse_class_list(&mut self) -> Result<ClassList, ParseError> {
+        let start = self.here();
+        self.expect(&Token::LBracket)?;
         let mut items = Vec::new();
-        while !matches!(self.peek(), Some(Token::RBracket) | None) {
-            items.push(self.parse_expr()?);
-            // 요소 뒤가 ]면 종료(마지막 생략), 아니면 콤마 필수(소비 후 계속).
-            // trailing 콤마는 다음 루프에서 ]를 만나 종료한다.
-            if matches!(self.peek(), Some(Token::RBracket)) {
-                break;
+        while !matches!(self.peek(), Some(Token::RBracket)) {
+            // 요소는 피연산자로 시작한다. `["a", }`, `["a",, "b"]`는 요소도 `]`도 아닌 자리다.
+            if !matches!(
+                self.peek(),
+                Some(
+                    Token::Str(_)
+                        | Token::Num(_)
+                        | Token::Bool(_)
+                        | Token::Ident(_)
+                        | Token::LParen
+                        | Token::Bang
+                        | Token::Minus
+                ) | None
+            ) {
+                let kind = ParseErrorKind::Expected {
+                    want: "class item or `]`".into(),
+                    got: shown(self.peek()),
+                };
+                return Err(self.err_here(kind));
             }
-            self.expect(&Token::Comma)?;
+            let value = self.parse_expr()?;
+            if matches!(self.peek(), Some(Token::Colon)) {
+                // `"on": c` - `:`의 왼쪽은 따옴표 문자열만 된다.
+                let (name, name_range) = match value {
+                    Expr::Lit(
+                        LitValue {
+                            value: Lit::Str(name),
+                            ..
+                        },
+                        range,
+                    ) => (name, range),
+                    other => {
+                        let kind = ParseErrorKind::Expected {
+                            want: "quoted class name before `:`".into(),
+                            got: "expression".into(),
+                        };
+                        return Err(ParseError {
+                            kind,
+                            range: other.range().0,
+                        });
+                    }
+                };
+                self.next()?; // :
+                items.push(ClassItem::Cond {
+                    name,
+                    name_range,
+                    cond: self.parse_expr()?,
+                });
+            } else {
+                items.push(ClassItem::Value(value));
+            }
+            // 요소 뒤는 `]`(끝)나 `,`(다음 요소나 trailing 콤마)다.
+            match self.peek() {
+                Some(Token::RBracket) => break,
+                Some(Token::Comma) => {
+                    self.next()?;
+                }
+                got => {
+                    let kind = ParseErrorKind::Expected {
+                        want: "`,` or `]`".into(),
+                        got: shown(got),
+                    };
+                    return Err(self.err_here(kind));
+                }
+            }
         }
-        Ok(items)
+        self.expect(&Token::RBracket)?;
+        let range = NodeRange(SrcRange {
+            start: start.start,
+            end: self.just_read().end,
+        });
+        Ok(ClassList { items, range })
+    }
+
+    /// 요소 속성의 `=` 뒤 값. class 속성만 중괄호 안에 class 배열(`class={["a", x]}`)을 받고, 나머지는
+    /// parse_value와 같다.
+    fn parse_attr_value(&mut self, name: &str) -> Result<AttrValue, ParseError> {
+        if name != "class" || !matches!(self.peek(), Some(Token::LBrace)) {
+            return Ok(AttrValue::Expr(self.parse_value()?));
+        }
+        self.next()?; // {
+        let value = match self.peek() {
+            Some(Token::LBracket) => AttrValue::ClassList(self.parse_class_list()?),
+            _ => AttrValue::Expr(self.parse_expr()?),
+        };
+        self.expect(&Token::RBrace)?;
+        Ok(value)
     }
 
     /// `=` 뒤 값 하나: 따옴표 문자열(`"card"`)이거나 중괄호가 연 식(`{x}`, `{42}`).
@@ -786,37 +856,27 @@ impl<'a> Parser<'a> {
     }
 
     // RBrace 전까지 payload 필드를 모은다. 각 필드는 `field`, `field: prop`, 또는 `field: "lit"`.
-    // 단축형 `field`는 (field, Var(field))로 푼다(필드명 = prop명). 콤마는 선택적 구분자.
+    // 단축형 `field`는 (field, Var(field))로 푼다(필드명 = prop명).
+    // 구분자 콤마 필수, 마지막 필드 뒤만 생략 가능(props와 동일 규칙).
     fn parse_payload(&mut self) -> Result<Vec<(String, Expr)>, ParseError> {
         let mut payload = Vec::new();
-        loop {
-            match self.peek() {
-                Some(Token::RBrace) | None => break,
-                Some(Token::Comma) => {
-                    self.next()?;
-                }
-                Some(Token::Ident(_)) => {
-                    let field = self.parse_ident()?;
-                    // `: 값` 매핑이 있으면 값은 prop명(Var) 또는 리터럴(Literal),
-                    // 없으면 단축형(field = prop, Var).
-                    let value = if matches!(self.peek(), Some(Token::Colon)) {
-                        self.next()?; // :
-                        self.parse_expr()?
-                    } else {
-                        // 단축형은 필드명이 곧 prop 참조라 그 이름 토큰이 구간이다.
-                        let range = NodeRange(self.just_read());
-                        Expr::Var(field.clone(), range)
-                    };
-                    payload.push((field, value));
-                }
-                Some(t) => {
-                    let kind = ParseErrorKind::Expected {
-                        want: "payload field or }".into(),
-                        got: format!("{t}"),
-                    };
-                    return Err(self.err_here(kind));
-                }
+        while !matches!(self.peek(), Some(Token::RBrace) | None) {
+            let field = self.parse_ident()?;
+            // `: 값` 매핑이 있으면 값은 prop명(Var) 또는 리터럴(Literal),
+            // 없으면 단축형(field = prop, Var).
+            let value = if matches!(self.peek(), Some(Token::Colon)) {
+                self.next()?; // :
+                self.parse_expr()?
+            } else {
+                // 단축형은 필드명이 곧 prop 참조라 그 이름 토큰이 구간이다.
+                let range = NodeRange(self.just_read());
+                Expr::Var(field.clone(), range)
+            };
+            payload.push((field, value));
+            if matches!(self.peek(), Some(Token::RBrace)) {
+                break;
             }
+            self.expect(&Token::Comma)?;
         }
         Ok(payload)
     }
@@ -843,37 +903,27 @@ impl<'a> Parser<'a> {
     }
 
     // RBrace 전까지 `key`, `key: prop`, 또는 `key: "lit"` 필드를 모은다. 값은 prop명(Var) 또는
-    // 리터럴 문자열(Literal). 단축형 `key`는 (key, Var(key))로 푼다. 콤마는 선택적 구분자.
+    // 리터럴 문자열(Literal). 단축형 `key`는 (key, Var(key))로 푼다.
+    // 구분자 콤마 필수, 마지막 필드 뒤만 생략 가능(props와 동일 규칙).
     fn parse_context_fields(&mut self) -> Result<Vec<(String, Expr)>, ParseError> {
         let mut fields = Vec::new();
-        loop {
-            match self.peek() {
-                Some(Token::RBrace) | None => break,
-                Some(Token::Comma) => {
-                    self.next()?;
-                }
-                Some(Token::Ident(_)) => {
-                    let key = self.parse_ident()?;
-                    // `: 값` 매핑이 있으면 값은 prop명(Var) 또는 리터럴(Literal),
-                    // 없으면 단축형(key = prop, Var).
-                    let value = if matches!(self.peek(), Some(Token::Colon)) {
-                        self.next()?; // :
-                        self.parse_expr()?
-                    } else {
-                        // 단축형은 키가 곧 prop 참조라 그 이름 토큰이 구간이다.
-                        let range = NodeRange(self.just_read());
-                        Expr::Var(key.clone(), range)
-                    };
-                    fields.push((key, value));
-                }
-                Some(t) => {
-                    let kind = ParseErrorKind::Expected {
-                        want: "context field or }".into(),
-                        got: format!("{t}"),
-                    };
-                    return Err(self.err_here(kind));
-                }
+        while !matches!(self.peek(), Some(Token::RBrace) | None) {
+            let key = self.parse_ident()?;
+            // `: 값` 매핑이 있으면 값은 prop명(Var) 또는 리터럴(Literal),
+            // 없으면 단축형(key = prop, Var).
+            let value = if matches!(self.peek(), Some(Token::Colon)) {
+                self.next()?; // :
+                self.parse_expr()?
+            } else {
+                // 단축형은 키가 곧 prop 참조라 그 이름 토큰이 구간이다.
+                let range = NodeRange(self.just_read());
+                Expr::Var(key.clone(), range)
+            };
+            fields.push((key, value));
+            if matches!(self.peek(), Some(Token::RBrace)) {
+                break;
             }
+            self.expect(&Token::Comma)?;
         }
         Ok(fields)
     }
@@ -1250,7 +1300,9 @@ impl<'a> Parser<'a> {
     // RParen 전까지 ATTR과 이벤트 바인딩(`@click:EVENT`)을 모은다. 콤마는 선택적 구분자.
     // 둘이 같은 괄호 안에 섞여 와 한 번에 모으고 (attrs, event_bindings)로 가른다.
     #[allow(clippy::type_complexity)]
-    fn parse_attrs(&mut self) -> Result<(Vec<(String, Expr)>, Vec<(String, Ident)>), ParseError> {
+    fn parse_attrs(
+        &mut self,
+    ) -> Result<(Vec<(String, AttrValue)>, Vec<(String, Ident)>), ParseError> {
         let mut attrs = Vec::new();
         let mut event_bindings = Vec::new();
         loop {
@@ -1294,7 +1346,7 @@ impl<'a> Parser<'a> {
                 Some(Token::Ident(_)) => {
                     let name = self.parse_ident()?;
                     self.expect(&Token::Eq)?;
-                    let value = self.parse_value()?;
+                    let value = self.parse_attr_value(&name)?;
                     attrs.push((name, value));
                 }
                 Some(t) => {

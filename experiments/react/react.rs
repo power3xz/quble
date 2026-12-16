@@ -1,7 +1,9 @@
 //! React 산출기(experiments/react/README.md). 평탄화한 컴포넌트를 React 컴포넌트(TSX) 한 모듈로 낸다.
 //! 컴파일러 크레이트가 `experimental-react` feature로 이 파일을 모듈로 끼워 넣는다.
 
-use crate::ast::{BinaryOp, Component, Expr, ForCount, Lit, Node, Type, UnaryOp};
+use crate::ast::{
+    AttrValue, BinaryOp, ClassItem, Component, Expr, ForCount, Lit, Node, Type, UnaryOp,
+};
 use crate::dts::type_to_ts;
 use crate::expr_type::{expr_type, path_type};
 use crate::flatten::{flatten, FlatComp, SourceLoader};
@@ -129,8 +131,16 @@ fn sheets_of<'a>(sheets: &'a [Sheet], resources: &[String]) -> Vec<&'a Sheet> {
         .collect()
 }
 
-/// `class="a b"`나 `class=["a", "b"]`의 클래스 이름들. 값이 식이면 컴파일 타임에 모르므로 None이다.
-fn static_classes(value: &Expr) -> Option<Vec<String>> {
+/// class 아닌 속성의 값. class 배열은 class 속성에서만 온다.
+fn attr_expr(value: &AttrValue) -> &Expr {
+    match value {
+        AttrValue::Expr(expr) => expr,
+        AttrValue::ClassList(_) => unreachable!("class 배열은 class 속성에서만 온다"),
+    }
+}
+
+/// `class="a b"`나 `class={["a", "b"]}`의 클래스 이름들. 값이 식이면 컴파일 타임에 모르므로 None이다.
+fn static_classes(value: &AttrValue) -> Option<Vec<String>> {
     let literal = |expr: &Expr| match expr {
         Expr::Lit(lit, _) => match &lit.value {
             Lit::Str(s) => Some(s.clone()),
@@ -139,8 +149,15 @@ fn static_classes(value: &Expr) -> Option<Vec<String>> {
         _ => None,
     };
     let strings = match value {
-        Expr::List(items, _) => items.iter().map(literal).collect::<Option<Vec<_>>>()?,
-        _ => vec![literal(value)?],
+        AttrValue::ClassList(list) => list
+            .items
+            .iter()
+            .map(|item| match item {
+                ClassItem::Value(value) => literal(value),
+                ClassItem::Cond { .. } => None,
+            })
+            .collect::<Option<Vec<_>>>()?,
+        AttrValue::Expr(value) => vec![literal(value)?],
     };
     Some(
         strings
@@ -199,7 +216,7 @@ fn check_native(nodes: &[Node], sheets: &[&Sheet]) -> Result<(), NativeError> {
                                 }
                             }
                         }
-                        "style" => match style_literal(value) {
+                        "style" => match style_literal(attr_expr(value)) {
                             Some(Ok(_)) => {}
                             Some(Err(error)) => {
                                 return Err(NativeError::Css {
@@ -480,7 +497,7 @@ fn emit_node(
                     Target::Native => match name.as_str() {
                         "class" => style_parts.extend(native_class_parts(value, comp, cx, vars)),
                         "style" => {
-                            let decls = style_literal(value)
+                            let decls = style_literal(attr_expr(value))
                                 .expect("check_native가 걸렀다")
                                 .expect("check_native가 걸렀다");
                             style_parts.push(js_object(decls.into_iter()));
@@ -710,7 +727,12 @@ fn emit_fragment(
 
 /// class 값이 style에 들어갈 조각들. 이름을 컴파일 타임에 알면 `use`한 CSS마다 그 클래스를 `use` 순서로
 /// 깔고, 식이면 런타임에 `$q.cls`가 같은 시트들에서 찾는다.
-fn native_class_parts(value: &Expr, comp: &Component, cx: Cx, vars: &[ForVar]) -> Vec<String> {
+fn native_class_parts(
+    value: &AttrValue,
+    comp: &Component,
+    cx: Cx,
+    vars: &[ForVar],
+) -> Vec<String> {
     match static_classes(value) {
         Some(classes) => classes
             .iter()
@@ -729,6 +751,7 @@ fn native_class_parts(value: &Expr, comp: &Component, cx: Cx, vars: &[ForVar]) -
                 .map(|sheet| sheet.name.as_str())
                 .collect::<Vec<_>>()
                 .join(", ");
+            let value = attr_expr(value);
             let text = match expr_type(value, &comp.props, vars).expect("codegen이 검사한 식")
             {
                 Type::String => js_expr(value, vars),
@@ -848,18 +871,15 @@ const NUMBER_ATTRS: &[&str] = &[
 ///
 /// 식은 React 속성 타입에 맞춘다. number만 받는 속성에는 수를 그대로, 나머지에는 문자열로 낸다.
 /// 어느 쪽이든 DOM에 찍히는 글자는 qubb와 같다.
-fn attr_value(react_name: &str, value: &Expr, comp: &Component, vars: &[ForVar]) -> String {
-    // React는 style에 객체만 받는다. qubb의 CSS 선언 문자열을 런타임이 객체로 바꾼다.
-    if react_name == "style" {
-        return format!("$q.style({})", js_expr(value, vars));
-    }
-    match value {
-        Expr::Lit(..) => js_expr(value, vars),
-        Expr::List(items, _) => {
-            let joined = items
+fn attr_value(react_name: &str, value: &AttrValue, comp: &Component, vars: &[ForVar]) -> String {
+    let value = match value {
+        AttrValue::Expr(expr) => expr,
+        AttrValue::ClassList(list) => {
+            let joined = list
+                .items
                 .iter()
                 .map(|item| match item {
-                    Expr::Lit(lit, _) => match &lit.value {
+                    ClassItem::Value(Expr::Lit(lit, _)) => match &lit.value {
                         Lit::Str(s) => s.as_str(),
                         _ => unreachable!("codegen이 class 배열을 문자열 리터럴로 거른다"),
                     },
@@ -867,8 +887,15 @@ fn attr_value(react_name: &str, value: &Expr, comp: &Component, vars: &[ForVar])
                 })
                 .collect::<Vec<_>>()
                 .join(" ");
-            js_str(&joined)
+            return js_str(&joined);
         }
+    };
+    // React는 style에 객체만 받는다. qubb의 CSS 선언 문자열을 런타임이 객체로 바꾼다.
+    if react_name == "style" {
+        return format!("$q.style({})", js_expr(value, vars));
+    }
+    match value {
+        Expr::Lit(..) => js_expr(value, vars),
         _ => match expr_type(value, &comp.props, vars).expect("codegen이 검사한 식") {
             Type::String => js_expr(value, vars),
             Type::Number if NUMBER_ATTRS.contains(&react_name) => js_expr(value, vars),
@@ -925,10 +952,6 @@ fn js_expr(expr: &Expr, vars: &[ForVar]) -> String {
             Lit::Number(n) => format!("{n}"),
             Lit::Bool(b) => format!("{b}"),
         },
-        Expr::List(items, _) => format!(
-            "[{}]",
-            items.iter().map(js_expr).collect::<Vec<_>>().join(", ")
-        ),
         Expr::Field(base, field, _) => format!("{}.{field}", js_expr(base)),
         // 범위 밖 인덱스는 qubb처럼 RangeError를 낸다.
         Expr::Index(array, index, _) => format!("$q.idx({}, {})", js_expr(array), js_expr(index)),

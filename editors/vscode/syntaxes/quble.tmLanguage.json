@@ -130,6 +130,11 @@
       "patterns": [
         { "match": "\\b(true|false)\\b", "name": "constant.language.quble" },
         { "match": "\\b[0-9]+(\\.[0-9]+)?\\b", "name": "constant.numeric.quble" },
+        {
+          "comment": "class 배열의 조건부 class 이름([\"row\", \"on\": c]의 \"on\"). `[`나 `,` 뒤라 삼항의 참 갈래와 구별된다. 여러 줄로 쓴 배열은 줄 첫머리도 받는다.",
+          "match": "(?:(?<=[\\[,])|^)\\s*(\"[^\"\\n]*\")(?=\\s*:)",
+          "captures": { "1": { "name": "support.type.property-name.quble" } }
+        },
         { "include": "#string" },
         { "match": "(\\.)([A-Za-z_][A-Za-z0-9_]*)", "captures": { "2": { "name": "variable.other.property.quble" } } },
         { "match": "[A-Za-z_][A-Za-z0-9_]*", "name": "variable.parameter.quble" },

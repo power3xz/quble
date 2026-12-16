@@ -3,10 +3,13 @@ import { test } from "node:test";
 import {
   EXPR_ADD,
   EXPR_AND,
+  EXPR_CONST_IF,
   EXPR_ELEM_AT,
   EXPR_FIELD_AT,
   EXPR_GT,
+  EXPR_JOIN,
   EXPR_LOAD_ARRAY_LENGTH,
+  EXPR_LOAD_CONST,
   EXPR_LOAD_INPUT,
   EXPR_LOAD_SMALL_INT,
   EXPR_LOAD_STRING_LENGTH,
@@ -105,6 +108,22 @@ test("배열 인덱스 접근의 요소 칸을 읽는 명령(READ_LEAF)도 trigg
   assert.deepEqual(table.triggerNumberToSkipPastOps[3], { 0: 7 });
   // x(10)가 바뀌면 a[i].b(0~9)를 건너뛴다.
   assert.deepEqual(table.triggerNumberToSkipPastOps[4], { 0: 9 });
+});
+
+test("class 배열의 JOIN과 CONST_IF도 부분식으로 쳐서 바뀌지 않은 요소를 건너뛴다", () => {
+  // ["row", a, "x": b]
+  //   위치  0              3          6      9          12           15
+  //         LOAD_CONST "row" LOAD_VAR a JOIN " " LOAD_VAR b CONST_IF "x" JOIN " "
+  // 상수 번호 operand가 2바이트라 셋 다 3바이트다. 위치 0에서 식 전체(15), "row" a(6)가, 위치 9에서
+  // "x": b(12)가 시작한다.
+  const table = tableOf(
+    bytes(EXPR_LOAD_CONST, 0, 0, v(0), EXPR_JOIN, 1, 0, v(1), EXPR_CONST_IF, 2, 0, EXPR_JOIN, 1, 0),
+  );
+  assert.deepEqual(table.sameStartOpChain, chain(18, { 0: 15, 15: 6, 9: 12 }));
+  // b(9)가 바뀌면 앞쪽 "row" a(0~6)는 지난 값을 쓴다.
+  assert.deepEqual(table.triggerNumberToSkipPastOps[1], { 0: 6 });
+  // a(3)가 바뀌면 "x": b(9~12)는 지난 값을 쓴다.
+  assert.deepEqual(table.triggerNumberToSkipPastOps[0], { 9: 12 });
 });
 
 test("mightSkip은 바뀐 trigger에 따라 건너뛸 부분식이 생길 수 있을 때만 참이다", () => {

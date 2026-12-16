@@ -33,6 +33,8 @@ export const EXPR_ELEM_AT = 0x1f; // 인덱스와 arrayInfoIndex를 꺼내 elemS
 export const EXPR_FIELD_AT = 0x20; // offset: u8 - leafIndex에 필드 거리를 더한다
 export const EXPR_READ_LEAF = 0x21; // leafIndex를 꺼내 그 칸의 값을 올린다
 export const EXPR_LOAD_INPUT = 0x22; // input_position: u8 - 식의 inputs[input_position]번 식의 값을 올린다
+export const EXPR_JOIN = 0x23; // const_index: u16 - string 둘을 꺼내 상수 구분자로 잇는다. 한쪽이 ""면 다른 쪽 그대로
+export const EXPR_CONST_IF = 0x24; // const_index: u16 - bool을 꺼내 true면 상수, false면 ""을 올린다
 
 // 식이 읽는 scope_index 중 가장 큰 값. 읽는 것이 없으면 -1.
 // a * row.x   props가 a, b이고 @for 하나의 item이 row라면 scope_index는 a가 0, b가 1, row가 2다.
@@ -74,6 +76,7 @@ export const arityOf = (opcode: number): 0 | 1 | 2 => {
     case EXPR_NEG:
     case EXPR_FIELD_AT:
     case EXPR_READ_LEAF:
+    case EXPR_CONST_IF:
       return 1;
     default:
       return 2;
@@ -87,6 +90,8 @@ export const instrSize = (opcode: number) => {
     case EXPR_LOAD_CONST:
     case EXPR_LOAD_ARRAY_LENGTH:
     case EXPR_LOAD_STRING_LENGTH:
+    case EXPR_JOIN:
+    case EXPR_CONST_IF:
       return 3;
     case EXPR_LOAD_SMALL_INT:
     case EXPR_FIELD_AT:

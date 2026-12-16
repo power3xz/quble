@@ -3,7 +3,18 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { ExprEvaluator, SKIP_NOTHING } from "./expr-eval.ts";
-import { EXPR_ADD, EXPR_LOAD_INPUT, EXPR_LOAD_VAR, EXPR_MUL, EXPR_SUB } from "./expr-opcode.ts";
+import {
+  EXPR_ADD,
+  EXPR_CONST_IF,
+  EXPR_JOIN,
+  EXPR_LOAD_CONST,
+  EXPR_LOAD_FALSE,
+  EXPR_LOAD_INPUT,
+  EXPR_LOAD_TRUE,
+  EXPR_LOAD_VAR,
+  EXPR_MUL,
+  EXPR_SUB,
+} from "./expr-opcode.ts";
 import { createLeafStoreSubject } from "./leaf-store.ts";
 import { Pool } from "./pool-allocator.ts";
 import { STORE } from "./scope.ts";
@@ -16,6 +27,42 @@ const pairs = [STORE, 0, STORE, 1, STORE, 2];
 
 const evaluatorOf = (exprBytes: Uint8Array[]) =>
   new ExprEvaluator([], exprBytes, createLeafStoreSubject([10, 20, 30]), new Pool());
+
+// 상수풀 번호 0~4: "a", "b", "", " ", "danger"
+const CONSTS = ["a", "b", "", " ", "danger"];
+const loadConst = (index: number) => [EXPR_LOAD_CONST, index, 0];
+const join = [EXPR_JOIN, 3, 0]; // 구분자 " "
+const constIf = [EXPR_CONST_IF, 4, 0]; // "danger"
+
+// 식 하나를 상수풀 CONSTS로 평가한다. 슬롯은 읽지 않는다.
+const runWithConsts = (parts: number[][]) => {
+  const expr = Uint8Array.from(parts.flat());
+  const evaluator = new ExprEvaluator(CONSTS, [expr], createLeafStoreSubject([]), new Pool());
+  return evaluator.runExpr(expr, [], null, null, SKIP_NOTHING, null, []);
+};
+
+test("JOIN은 두 문자열을 구분자로 잇고, 한쪽이 비면 다른 쪽을 그대로 올린다", () => {
+  assert.equal(runWithConsts([loadConst(0), loadConst(1), join]), "a b");
+  assert.equal(runWithConsts([loadConst(2), loadConst(1), join]), "b");
+  assert.equal(runWithConsts([loadConst(0), loadConst(2), join]), "a");
+  assert.equal(runWithConsts([loadConst(2), loadConst(2), join]), "");
+});
+
+test("JOIN을 이어도 빈 값 사이에 구분자가 겹치지 않는다", () => {
+  // ["a", "", "", "b"] -> "a b"
+  assert.equal(runWithConsts([loadConst(0), loadConst(2), join, loadConst(2), join, loadConst(1), join]), "a b");
+});
+
+test("CONST_IF는 true면 상수를, false면 빈 문자열을 올린다", () => {
+  assert.equal(runWithConsts([[EXPR_LOAD_TRUE], constIf]), "danger");
+  assert.equal(runWithConsts([[EXPR_LOAD_FALSE], constIf]), "");
+});
+
+test("조건이 거짓인 CONST_IF는 JOIN에서 건너뛴다", () => {
+  // ["a", "danger": false] -> "a", ["a", "danger": true] -> "a danger"
+  assert.equal(runWithConsts([loadConst(0), [EXPR_LOAD_FALSE], constIf, join]), "a");
+  assert.equal(runWithConsts([loadConst(0), [EXPR_LOAD_TRUE], constIf, join]), "a danger");
+});
 
 test("LoadInput i는 inputValues[i]를 올린다", () => {
   const expr = new Uint8Array([...loadInput(0), ...loadInput(1), EXPR_SUB]); // #0 - #1

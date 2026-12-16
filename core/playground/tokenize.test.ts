@@ -240,6 +240,26 @@ test("qubc - 보간이 여럿이어도 원문을 지킨다", () => {
   assert.deepEqual(textsOf(lines, "variable"), ["a", "b"]);
 });
 
+test("qubc - class 배열의 조건부 class 이름을 문자열과 가른다", () => {
+  // `[`나 `,` 뒤에 오고 뒤에 `:`가 붙는 문자열이 조건부 class 이름이다. 삼항의 참 갈래("a")도 뒤에
+  // `:`가 오지만 앞이 `?`라 문자열이다.
+  const source = `div(class={["row", x, "on": c, "is-open": n > 0, c ? "a" : "b"]} /)`;
+
+  const lines = tokenize(source, "a.qubc");
+  assert.equal(rejoin(lines), source);
+  assert.deepEqual(textsOf(lines, "property"), ['"on"', '"is-open"']);
+  assert.deepEqual(textsOf(lines, "string"), ['"row"', '"a"', '"b"']);
+});
+
+test("qubc - 여러 줄로 쓴 class 배열도 조건부 class 이름을 가른다", () => {
+  const source = `div(class={[\n  "row",\n  "on" : c,\n]} /)`;
+
+  const lines = tokenize(source, "a.qubc");
+  assert.equal(rejoin(lines), source);
+  assert.deepEqual(textsOf(lines, "property"), ['"on"']);
+  assert.deepEqual(textsOf(lines, "string"), ['"row"']);
+});
+
 test("qubc - 닫히지 않은 보간도 값 자리를 연다", () => {
   // 편집 중간 상태. 멈추지 않고 원문만 지키면 된다 - 문자열 안 보간과 같은 규칙이다.
   const source = "span() { ${a 열기만 ";

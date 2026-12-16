@@ -268,7 +268,9 @@ mod tests {
                 assert_eq!(attrs.len(), 1);
                 assert_eq!(attrs[0].0, "class");
                 match &attrs[0].1 {
-                    Expr::Lit(lit, _) => assert_eq!(lit.value, Lit::Str("greeting".to_string())),
+                    ast::AttrValue::Expr(Expr::Lit(lit, _)) => {
+                        assert_eq!(lit.value, Lit::Str("greeting".to_string()))
+                    }
                     other => panic!("expected string literal, got {other:?}"),
                 }
                 assert_eq!(children.len(), 2);
@@ -318,6 +320,50 @@ mod tests {
         assert_eq!(
             error_snippet("component C { props { a: bool } derived { x = a y = a } template { p( /) } }"),
             "y"
+        );
+    }
+
+    /// events payload와 contexts 필드도 props, derived와 같은 규칙이다 - 구분자 콤마 필수, 마지막 필드
+    /// 뒤만 생략하거나 trailing 콤마를 둔다.
+    #[test]
+    fn payload_and_context_fields_allow_trailing_comma() {
+        let comp = parse_first_component(
+            "component C { props { a: bool, b: bool } contexts { X { a, b, } } events { E({ a, b, }) } template { p( /) } }",
+        );
+        assert_eq!(comp.contexts[0].fields.len(), 2);
+        assert_eq!(comp.events[0].payload.len(), 2);
+    }
+
+    #[test]
+    fn payload_missing_comma_between_fields_is_error() {
+        // 두 번째 필드 `b` 앞에 쉼표가 없다.
+        assert_eq!(
+            error_snippet("component C { props { a: bool, b: bool } events { E({ a b }) } template { p( /) } }"),
+            "b"
+        );
+    }
+
+    #[test]
+    fn payload_double_comma_is_error() {
+        assert_eq!(
+            error_snippet("component C { props { a: bool, b: bool } events { E({ a,, b }) } template { p( /) } }"),
+            ","
+        );
+    }
+
+    #[test]
+    fn context_missing_comma_between_fields_is_error() {
+        assert_eq!(
+            error_snippet("component C { props { a: bool, b: bool } contexts { X { a b } } template { p( /) } }"),
+            "b"
+        );
+    }
+
+    #[test]
+    fn context_double_comma_is_error() {
+        assert_eq!(
+            error_snippet("component C { props { a: bool, b: bool } contexts { X { a,, b } } template { p( /) } }"),
+            ","
         );
     }
 
@@ -783,6 +829,109 @@ mod tests {
         );
     }
 
+    /// `div(class={[ITEMS]})`의 class 배열을 파싱해 괄호 표기로 편다.
+    fn class_list_shape(items: &str) -> String {
+        let src = format!("component C {{ template {{ div(class={{[{items}]}} /) }} }}");
+        let lexed = lexer::lex(&src).unwrap();
+        let mut source = parse::parse(&lexed, src.len()).unwrap();
+        let list = match source.comps.remove(0).template.remove(0) {
+            Node::Element { mut attrs, .. } => match attrs.remove(0).1 {
+                ast::AttrValue::ClassList(list) => list,
+                other => panic!("class 배열을 기대했다: {other:?}"),
+            },
+            other => panic!("요소를 기대했다: {other:?}"),
+        };
+        let parts: Vec<String> = list
+            .items
+            .iter()
+            .map(|item| match item {
+                ast::ClassItem::Value(value) => shape(value),
+                ast::ClassItem::Cond { name, cond, .. } => format!("\"{name}\": {}", shape(cond)),
+            })
+            .collect();
+        format!("[{}]", parts.join(", "))
+    }
+
+    /// 따옴표 문자열 뒤에 `:`가 오면 조건부 요소다. 나머지는 값 요소다.
+    #[test]
+    fn class_list_parses_cond_items() {
+        assert_eq!(
+            class_list_shape(r#""a", x, "b": c, "d": !e,"#),
+            r#"["a", x, "b": c, "d": (!e)]"#
+        );
+    }
+
+    /// 삼항은 자기 `:`를 읽어 소비하므로, 요소 자리의 삼항과 조건 자리의 삼항이 요소의 `:`와 섞이지 않는다.
+    #[test]
+    fn class_list_ternary_keeps_its_own_colon() {
+        assert_eq!(
+            class_list_shape(r#"c ? "a" : "b", "d": p ? q : r"#),
+            r#"[(c ? "a" : "b"), "d": (p ? q : r)]"#
+        );
+    }
+
+    /// 조건부 요소 뒤도 값 요소와 같다 - 콤마가 빠지거나 두 번이면 에러다.
+    #[test]
+    fn class_list_cond_item_needs_one_comma() {
+        let missing = r#"component C { props { c: bool } template { div(class={["a": c "b"]} /) } }"#;
+        assert_eq!(error_message(missing), "expected `,` or `]`, found `\"b\"`");
+        let double = r#"component C { props { c: bool } template { div(class={["a": c,, "b"]} /) } }"#;
+        assert_eq!(
+            error_message(double),
+            "expected class item or `]`, found `,`"
+        );
+    }
+
+    /// 닫히지 않은 class 배열은 `]`가 와야 할 자리의 토큰을 탓한다.
+    #[test]
+    fn class_list_unclosed_errors() {
+        let cases = [
+            // 요소 뒤에 `,`도 `]`도 없이 `}`
+            (r#"div(class={["a" } /)"#, "expected `,` or `]`, found `}`", "}"),
+            // trailing 콤마 뒤에 요소도 `]`도 없이 `}`
+            (r#"div(class={["a", } /)"#, "expected class item or `]`, found `}`", "}"),
+            // `]`는 있는데 `}`가 없다
+            (r#"div(class={["a"] /)"#, "expected `}`, found `/`", "/"),
+        ];
+        for (template, message, snippet) in cases {
+            let src = format!("component C {{ template {{ {template} }} }}");
+            assert_eq!(error_message(&src), message, "{template}");
+            assert_eq!(error_snippet(&src), snippet, "{template}");
+        }
+        // 파일이 배열 안에서 끝난다.
+        let eof = r#"component C { template { div(class={["a""#;
+        assert_eq!(error_message(eof), "expected `,` or `]`, found end of source");
+    }
+
+    /// class 배열은 class 속성 값 자리의 문법이다. 다른 자리의 `[`는 그 자리에서 문법 에러다.
+    #[test]
+    fn bracket_outside_class_value_is_syntax_error() {
+        let expected = "expected expression (prop, \"str\", 42, true, `(`), found `[`";
+        for (decls, template) in [
+            (r#"derived { cls = ["a"] }"#, "p( /)"),
+            ("", r#"div(title={["a"]} /)"#),
+            ("", r#"p() { ${["a"]} }"#),
+            ("", r#"div(class={c ? ["a"] : ""} /)"#),
+            ("", r#"@if (["a"]) { p( /) }"#),
+        ] {
+            let src = format!(
+                "component C {{ props {{ c: bool }} {decls} template {{ {template} }} }}"
+            );
+            assert_eq!(error_message(&src), expected, "{decls} {template}");
+            assert_eq!(error_snippet(&src), "[", "{decls} {template}");
+        }
+    }
+
+    /// `:`의 왼쪽은 따옴표 문자열만 된다 - 변수(`x`)가 class 이름으로 읽히지 않게 한다.
+    #[test]
+    fn class_list_cond_needs_string_name() {
+        let src = r#"component C { props { x: string, c: bool } template { div(class={[x: c]} /) } }"#;
+        assert_eq!(
+            error_message(src),
+            "expected quoted class name before `:`, found expression"
+        );
+    }
+
     /// `@if (COND)`의 조건식만 파싱해 꺼낸다 - 우선순위/결합이 어떻게 묶였는지 보려는 것.
     fn if_cond(cond: &str) -> ast::Expr {
         let src = format!("component C {{ template {{ @if ({cond}) {{ p( /) }} }} }}");
@@ -806,10 +955,6 @@ mod tests {
                 ast::Lit::Bool(b) => format!("{b}"),
                 ast::Lit::Str(s) => format!("\"{s}\""),
             },
-            Expr::List(items, _) => {
-                let parts: Vec<String> = items.iter().map(shape).collect();
-                format!("[{}]", parts.join(", "))
-            }
             Expr::Unary(op, x, _) => format!("({}{})", op.sym(), shape(x)),
             Expr::Binary(op, l, r, _) => {
                 format!("({} {} {})", shape(l), op.sym(), shape(r))
@@ -1617,7 +1762,7 @@ mod tests {
     #[test]
     fn class_array_needs_comma_between_items() {
         let msg = error_message(r#"component C { template { div(class={["a" "b"]} /) } }"#);
-        assert_eq!(msg, "expected `,`, found `\"b\"`");
+        assert_eq!(msg, "expected `,` or `]`, found `\"b\"`");
     }
 
     #[test]
@@ -1640,7 +1785,7 @@ mod tests {
     fn array_on_non_class_attr_errors() {
         assert_eq!(
             error_message(r#"component C { template { div(id={["a"]} /) } }"#),
-            "only `class` takes an array"
+            "expected expression (prop, \"str\", 42, true, `(`), found `[`"
         );
     }
 
@@ -1704,11 +1849,161 @@ mod tests {
         assert!(compile(src).is_ok());
     }
 
-    /// 요소에 변수를 섞는 건 아직 안 된다 - 런타임 합치기가 없다.
+    /// class 배열 하나를 단 div를 컴파일한 모듈. props의 슬롯은 x(0), n(1), c(2) 순이다.
+    fn class_module(value: &str) -> bytecode::Module {
+        compile_template(
+            "x: string, n: number, c: bool",
+            &format!("div(class={{{value}}} /)"),
+        )
+    }
+
+    /// 상수풀에서 문자열 s의 번호를 operand 바이트(u16 little endian)로.
+    fn const_bytes(module: &bytecode::Module, s: &str) -> [u8; 2] {
+        match const_operand(module, Const::Str(s.to_string())) {
+            bytecode::TernaryOperand::Const(index) => index.to_le_bytes(),
+            other => unreachable!("const_operand는 Const만 낸다: {other:?}"),
+        }
+    }
+
+    /// 변수가 섞인 class 배열은 식 하나다. 요소를 차례로 올리고 둘째 요소부터 JOIN " "으로 잇는다.
+    /// 조건부 요소는 조건 뒤에 CONST_IF가 붙는다.
     #[test]
-    fn class_array_with_var_item_errors() {
-        let src = r#"component C { props { x: string } template { div(class={["a", x]} /) } }"#;
-        assert_eq!(error_message(src), "class array takes string literals");
+    fn class_list_with_vars_is_one_expr() {
+        use bytecode::ExprOp;
+        let module = class_module(r#"["a", x, "b": c]"#);
+        let [a, space, b] = ["a", " ", "b"].map(|s| const_bytes(&module, s));
+        #[rustfmt::skip]
+        let code = vec![
+            ExprOp::LoadConst as u8, a[0], a[1],
+            ExprOp::LoadVar as u8, 0, 0,
+            ExprOp::Join as u8, space[0], space[1],
+            ExprOp::LoadVar as u8, 2, 0,
+            ExprOp::ConstIf as u8, b[0], b[1],
+            ExprOp::Join as u8, space[0], space[1],
+        ];
+        assert_eq!(module.def(0).unwrap().exprs, vec![calc(code)]);
+    }
+
+    /// 값 요소 하나뿐인 배열은 그 요소를 값으로 쓴 것과 같다. 참조 하나는 식 없이 leaf를 구독한다.
+    #[test]
+    fn class_list_single_value_is_plain_value() {
+        let src = |value: &str| {
+            format!("component C {{ props {{ x: string, c: bool }} template {{ div(class={{{value}}} /) }} }}")
+        };
+        for (list, plain) in [
+            ("[x]", "x"),
+            (r#"[c ? "a" : "b"]"#, r#"c ? "a" : "b""#),
+        ] {
+            assert_eq!(
+                compile(&src(list)).unwrap(),
+                compile(&src(plain)).unwrap(),
+                "{list}"
+            );
+        }
+    }
+
+    /// 값 요소 하나뿐이어도 class 배열 요소라 string만 된다.
+    #[test]
+    fn class_list_single_value_must_be_string() {
+        let src = r#"component C { props { n: number } template { div(class={[n]} /) } }"#;
+        assert_eq!(error_message(src), "expected string, found number");
+    }
+
+    /// 조건에는 bool 식이 온다. 요소가 하나면 JOIN이 없다.
+    #[test]
+    fn class_list_cond_takes_bool_expr() {
+        use bytecode::ExprOp;
+        let module = class_module(r#"["a": n > 0]"#);
+        let a = const_bytes(&module, "a");
+        #[rustfmt::skip]
+        let code = vec![
+            ExprOp::LoadVar as u8, 1, 0,
+            ExprOp::LoadSmallInt as u8, 0,
+            ExprOp::Gt as u8,
+            ExprOp::ConstIf as u8, a[0], a[1],
+        ];
+        assert_eq!(module.def(0).unwrap().exprs, vec![calc(code)]);
+    }
+
+    /// 값 요소는 string만 된다 - 숫자 하나는 class 이름이 될 수 없다.
+    #[test]
+    fn class_list_value_item_must_be_string() {
+        let src = r#"component C { props { n: number } template { div(class={["a", n]} /) } }"#;
+        assert_eq!(error_message(src), "expected string, found number");
+    }
+
+    /// bool을 값 요소로 쓰면 에러다 - `"done": done` 대신 `done`을 쓴 실수가 "true" class가 되지 않게.
+    #[test]
+    fn class_list_bool_value_item_errors() {
+        for list in [r#"["a", c]"#, "[c]"] {
+            let src = format!(
+                "component C {{ props {{ c: bool }} template {{ div(class={{{list}}} /) }} }}"
+            );
+            assert_eq!(error_message(&src), "expected string, found bool", "{list}");
+        }
+    }
+
+    #[test]
+    fn class_list_cond_must_be_bool() {
+        let src = r#"component C { props { x: string } template { div(class={["a": x]} /) } }"#;
+        assert_eq!(error_message(src), "expected bool, found string");
+    }
+
+    /// 조건이 리터럴만으로 거짓이면 그 class는 절대 붙지 않는다 - `@if (false)`와 같은 에러다.
+    #[test]
+    fn class_list_always_false_cond_errors() {
+        for cond in ["false", "1 > 2", "!true"] {
+            let src = format!(
+                r#"component C {{ template {{ div(class={{["a", "b": {cond}]}} /) }} }}"#
+            );
+            assert_eq!(
+                error_message(&src),
+                "condition is always false: this class is never added",
+                "{cond}"
+            );
+        }
+    }
+
+    /// 요소가 많아 식이 255바이트를 넘으면 다른 식과 같은 에러다. 참조 요소 하나가 LOAD_VAR 3바이트,
+    /// JOIN 3바이트라 44개면 3 + 43 x 6 = 261바이트다.
+    #[test]
+    fn class_list_too_long_errors() {
+        let items = vec!["x"; 44].join(", ");
+        let src = format!(
+            "component C {{ props {{ x: string }} template {{ div(class={{[{items}]}} /) }} }}"
+        );
+        assert_eq!(
+            error_message(&src),
+            "an expression is too long: split it into smaller ones"
+        );
+    }
+
+    /// 조건이 리터럴만으로 참이면 늘 붙는 class로 접는다 - `@if (true)`가 몸체를 펴는 것과 같다.
+    #[test]
+    fn class_list_always_true_cond_folds() {
+        use bytecode::ExprOp;
+        let folded = compile(r#"component C { template { div(class={["a", "b": !false]} /) } }"#);
+        let plain = compile(r#"component C { template { div(class="a b" /) } }"#);
+        assert_eq!(folded.unwrap(), plain.unwrap());
+
+        // 변수가 섞여도 접힌 조건부 요소는 상수로 올린다.
+        let module = class_module(r#"[x, "b": true]"#);
+        let [b, space] = ["b", " "].map(|s| const_bytes(&module, s));
+        #[rustfmt::skip]
+        let code = vec![
+            ExprOp::LoadVar as u8, 0, 0,
+            ExprOp::LoadConst as u8, b[0], b[1],
+            ExprOp::Join as u8, space[0], space[1],
+        ];
+        assert_eq!(module.def(0).unwrap().exprs, vec![calc(code)]);
+    }
+
+    /// 정적으로 접히는 배열도 빈 값은 건너뛴다 - 변수가 섞인 배열의 JOIN과 결과가 같아야 한다.
+    #[test]
+    fn class_array_skips_empty_literal() {
+        let skipped = compile(r#"component C { template { div(class={["", "a", "", "b", ""]} /) } }"#);
+        let plain = compile(r#"component C { template { div(class="a b" /) } }"#);
+        assert_eq!(skipped.unwrap(), plain.unwrap());
     }
 
     #[test]
@@ -4424,16 +4719,11 @@ component B { props { a: A } template { div( /) } }"#;
             component C { template { Card(tags={["a"]} /) } }
             component Card { props { tags: string[] } template { p( /) } }
         "#;
-        assert!(matches!(
-            compile(src),
-            Err(CompileError::Codegen(flatten::Sourced {
-                err: codegen::CodegenError {
-                    kind: codegen::CodegenErrorKind::UnsupportedValueExpr,
-                    ..
-                },
-                ..
-            }))
-        ));
+        assert_eq!(
+            error_message(src),
+            "expected expression (prop, \"str\", 42, true, `(`), found `[`"
+        );
+        assert_eq!(error_snippet(src), "[");
     }
 
     /// def 하나의 코드 구간(테스트용). 슬롯은 사용쪽(부모)/정의쪽(자식) 코드가 갈려 둘 다 봐야 한다.

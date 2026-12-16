@@ -6,12 +6,14 @@ import {
   arityOf,
   EXPR_ADD,
   EXPR_AND,
+  EXPR_CONST_IF,
   EXPR_DIV,
   EXPR_ELEM_AT,
   EXPR_EQ,
   EXPR_FIELD_AT,
   EXPR_GE,
   EXPR_GT,
+  EXPR_JOIN,
   EXPR_LE,
   EXPR_LOAD_ARRAY_LENGTH,
   EXPR_LOAD_CONST,
@@ -61,6 +63,8 @@ test("opcode마다 스택에서 꺼내는 값의 수가 고정돼 있다", () =>
     [EXPR_AND, 2],
     [EXPR_OR, 2],
     [EXPR_ELEM_AT, 2],
+    [EXPR_CONST_IF, 1],
+    [EXPR_JOIN, 2],
   ];
   for (const [opcode, arity] of arities) {
     assert.equal(arityOf(opcode), arity, `opcode 0x${opcode.toString(16)}`);
@@ -104,4 +108,29 @@ test("operand 바이트는 scope_index로 세지 않는다", () => {
     250,
   ]);
   assert.equal(maxScopeIndexRead(expr), 1);
+});
+
+test("JOIN과 CONST_IF의 상수 번호 operand도 scope_index로 세지 않는다", () => {
+  // ["row", a, "x": b] - 상수 번호 9, 8, 7은 scope_index 2보다 크지만 읽는 슬롯이 아니다.
+  const expr = new Uint8Array([
+    EXPR_LOAD_CONST,
+    9,
+    0,
+    EXPR_LOAD_VAR,
+    1,
+    0,
+    EXPR_JOIN,
+    8,
+    0,
+    EXPR_LOAD_VAR,
+    2,
+    0,
+    EXPR_CONST_IF,
+    7,
+    0,
+    EXPR_JOIN,
+    8,
+    0,
+  ]);
+  assert.equal(maxScopeIndexRead(expr), 2);
 });

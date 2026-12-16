@@ -4,7 +4,7 @@
 //! 펼치는 대상은 template 식, `contexts` 값, `events` 페이로드 값이다. derived 본문 안의 다른
 //! derived도 펼친다 - 결과는 props만 읽는 식이다.
 
-use crate::ast::{Derived, Expr, Node};
+use crate::ast::{AttrValue, ClassItem, Derived, Expr, Node};
 use crate::flatten::{FlatComp, FlattenError, Sourced};
 use crate::src_range::SrcRange;
 
@@ -153,7 +153,17 @@ impl Expander {
                     attrs, children, ..
                 } => {
                     for (_, value) in attrs {
-                        self.substitute(value)?;
+                        match value {
+                            AttrValue::Expr(expr) => self.substitute(expr)?,
+                            AttrValue::ClassList(list) => {
+                                for item in &mut list.items {
+                                    match item {
+                                        ClassItem::Value(value) => self.substitute(value)?,
+                                        ClassItem::Cond { cond, .. } => self.substitute(cond)?,
+                                    }
+                                }
+                            }
+                        }
                     }
                     self.nodes(children)?;
                 }
@@ -214,12 +224,6 @@ impl Expander {
                 Ok(())
             }
             Expr::Lit(..) => Ok(()),
-            Expr::List(items, _) => {
-                for item in items {
-                    self.substitute(item)?;
-                }
-                Ok(())
-            }
             Expr::Field(inner, ..) | Expr::Unary(_, inner, _) => self.substitute(inner),
             Expr::Index(left, right, _) | Expr::Binary(_, left, right, _) => {
                 self.substitute(left)?;
