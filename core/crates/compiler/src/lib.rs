@@ -321,6 +321,50 @@ mod tests {
         );
     }
 
+    /// events payload와 contexts 필드도 props, derived와 같은 규칙이다 - 구분자 콤마 필수, 마지막 필드
+    /// 뒤만 생략하거나 trailing 콤마를 둔다.
+    #[test]
+    fn payload_and_context_fields_allow_trailing_comma() {
+        let comp = parse_first_component(
+            "component C { props { a: bool, b: bool } contexts { X { a, b, } } events { E({ a, b, }) } template { p( /) } }",
+        );
+        assert_eq!(comp.contexts[0].fields.len(), 2);
+        assert_eq!(comp.events[0].payload.len(), 2);
+    }
+
+    #[test]
+    fn payload_missing_comma_between_fields_is_error() {
+        // 두 번째 필드 `b` 앞에 쉼표가 없다.
+        assert_eq!(
+            error_snippet("component C { props { a: bool, b: bool } events { E({ a b }) } template { p( /) } }"),
+            "b"
+        );
+    }
+
+    #[test]
+    fn payload_double_comma_is_error() {
+        assert_eq!(
+            error_snippet("component C { props { a: bool, b: bool } events { E({ a,, b }) } template { p( /) } }"),
+            ","
+        );
+    }
+
+    #[test]
+    fn context_missing_comma_between_fields_is_error() {
+        assert_eq!(
+            error_snippet("component C { props { a: bool, b: bool } contexts { X { a b } } template { p( /) } }"),
+            "b"
+        );
+    }
+
+    #[test]
+    fn context_double_comma_is_error() {
+        assert_eq!(
+            error_snippet("component C { props { a: bool, b: bool } contexts { X { a,, b } } template { p( /) } }"),
+            ","
+        );
+    }
+
     #[test]
     fn derived_sits_between_props_and_contexts() {
         let comp = parse_first_component(

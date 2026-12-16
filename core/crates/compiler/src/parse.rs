@@ -786,37 +786,27 @@ impl<'a> Parser<'a> {
     }
 
     // RBrace 전까지 payload 필드를 모은다. 각 필드는 `field`, `field: prop`, 또는 `field: "lit"`.
-    // 단축형 `field`는 (field, Var(field))로 푼다(필드명 = prop명). 콤마는 선택적 구분자.
+    // 단축형 `field`는 (field, Var(field))로 푼다(필드명 = prop명).
+    // 구분자 콤마 필수, 마지막 필드 뒤만 생략 가능(props와 동일 규칙).
     fn parse_payload(&mut self) -> Result<Vec<(String, Expr)>, ParseError> {
         let mut payload = Vec::new();
-        loop {
-            match self.peek() {
-                Some(Token::RBrace) | None => break,
-                Some(Token::Comma) => {
-                    self.next()?;
-                }
-                Some(Token::Ident(_)) => {
-                    let field = self.parse_ident()?;
-                    // `: 값` 매핑이 있으면 값은 prop명(Var) 또는 리터럴(Literal),
-                    // 없으면 단축형(field = prop, Var).
-                    let value = if matches!(self.peek(), Some(Token::Colon)) {
-                        self.next()?; // :
-                        self.parse_expr()?
-                    } else {
-                        // 단축형은 필드명이 곧 prop 참조라 그 이름 토큰이 구간이다.
-                        let range = NodeRange(self.just_read());
-                        Expr::Var(field.clone(), range)
-                    };
-                    payload.push((field, value));
-                }
-                Some(t) => {
-                    let kind = ParseErrorKind::Expected {
-                        want: "payload field or }".into(),
-                        got: format!("{t}"),
-                    };
-                    return Err(self.err_here(kind));
-                }
+        while !matches!(self.peek(), Some(Token::RBrace) | None) {
+            let field = self.parse_ident()?;
+            // `: 값` 매핑이 있으면 값은 prop명(Var) 또는 리터럴(Literal),
+            // 없으면 단축형(field = prop, Var).
+            let value = if matches!(self.peek(), Some(Token::Colon)) {
+                self.next()?; // :
+                self.parse_expr()?
+            } else {
+                // 단축형은 필드명이 곧 prop 참조라 그 이름 토큰이 구간이다.
+                let range = NodeRange(self.just_read());
+                Expr::Var(field.clone(), range)
+            };
+            payload.push((field, value));
+            if matches!(self.peek(), Some(Token::RBrace)) {
+                break;
             }
+            self.expect(&Token::Comma)?;
         }
         Ok(payload)
     }
@@ -843,37 +833,27 @@ impl<'a> Parser<'a> {
     }
 
     // RBrace 전까지 `key`, `key: prop`, 또는 `key: "lit"` 필드를 모은다. 값은 prop명(Var) 또는
-    // 리터럴 문자열(Literal). 단축형 `key`는 (key, Var(key))로 푼다. 콤마는 선택적 구분자.
+    // 리터럴 문자열(Literal). 단축형 `key`는 (key, Var(key))로 푼다.
+    // 구분자 콤마 필수, 마지막 필드 뒤만 생략 가능(props와 동일 규칙).
     fn parse_context_fields(&mut self) -> Result<Vec<(String, Expr)>, ParseError> {
         let mut fields = Vec::new();
-        loop {
-            match self.peek() {
-                Some(Token::RBrace) | None => break,
-                Some(Token::Comma) => {
-                    self.next()?;
-                }
-                Some(Token::Ident(_)) => {
-                    let key = self.parse_ident()?;
-                    // `: 값` 매핑이 있으면 값은 prop명(Var) 또는 리터럴(Literal),
-                    // 없으면 단축형(key = prop, Var).
-                    let value = if matches!(self.peek(), Some(Token::Colon)) {
-                        self.next()?; // :
-                        self.parse_expr()?
-                    } else {
-                        // 단축형은 키가 곧 prop 참조라 그 이름 토큰이 구간이다.
-                        let range = NodeRange(self.just_read());
-                        Expr::Var(key.clone(), range)
-                    };
-                    fields.push((key, value));
-                }
-                Some(t) => {
-                    let kind = ParseErrorKind::Expected {
-                        want: "context field or }".into(),
-                        got: format!("{t}"),
-                    };
-                    return Err(self.err_here(kind));
-                }
+        while !matches!(self.peek(), Some(Token::RBrace) | None) {
+            let key = self.parse_ident()?;
+            // `: 값` 매핑이 있으면 값은 prop명(Var) 또는 리터럴(Literal),
+            // 없으면 단축형(key = prop, Var).
+            let value = if matches!(self.peek(), Some(Token::Colon)) {
+                self.next()?; // :
+                self.parse_expr()?
+            } else {
+                // 단축형은 키가 곧 prop 참조라 그 이름 토큰이 구간이다.
+                let range = NodeRange(self.just_read());
+                Expr::Var(key.clone(), range)
+            };
+            fields.push((key, value));
+            if matches!(self.peek(), Some(Token::RBrace)) {
+                break;
             }
+            self.expect(&Token::Comma)?;
         }
         Ok(fields)
     }

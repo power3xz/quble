@@ -118,7 +118,8 @@ contexts {
 `ContextName { key: EXPR, ... }`. 각 컨텍스트는 자기 이름공간을 가진다. 값에는 리터럴과
 props 참조(`assignee`, `priority`)가 오며, **객체 prop을 통째로** 넘길 수도 있다(events
 페이로드와 같음 - `PlanContext { plan, general }`의 `general`이 객체면 핸들러가
-`context.PlanContext.general`을 중첩 객체로 받는다). `@with`로 활성화된다.
+`context.PlanContext.general`을 중첩 객체로 받는다). `@with`로 활성화된다. 필드 사이 쉼표는
+**필수**이고 마지막 필드 뒤는 생략하거나 trailing 쉼표를 둔다.
 
 ### 2.4 `events`
 
@@ -135,6 +136,8 @@ events {
 - 단축 `id` (= `id: id`)
 - `key: EXPR` (`completed: !completed`, `timestamp: Date.now()`)
 - 리터럴 `confirmRequired: true`
+
+필드 사이 쉼표는 **필수**이고 마지막 필드 뒤는 생략하거나 trailing 쉼표를 둔다.
 
 페이로드 값은 **스칼라뿐 아니라 객체 prop을 통째로** 넘길 수 있다 - `SAVE({ heading, general })`에서
 `general`이 객체 prop(`{ open, a, b }`)이면 핸들러는 `data.general`을 그 중첩 객체로 받는다. 값 자리에
