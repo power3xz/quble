@@ -447,6 +447,16 @@ p() { ${user} }            // X - expected bool/number/string, found object
 p() { ${count > 0} }       // O - "true"/"false"로 찍힌다
 ```
 
+**HTML bool 속성에 bool 값이 오면 false는 속성을 떼고 true는 빈 값으로 붙인다.** bool 속성은 값과
+상관없이 붙어 있으면 켜진 것이라 `"false"`로 적으면 켜진다. 대상은 HTML 명세의 bool 속성(`disabled`,
+`checked`, `hidden`, `readonly`, `selected` 등 25개, 목록은 `core/web/dom-tables.ts`의 `BOOL_ATTRS`)이다.
+그 밖의 속성은 bool도 `"true"`/`"false"` 문자열로 붙는다(`aria-expanded="false"`처럼 문자열이 뜻을 갖는다).
+
+```
+button(disabled={busy}) { ... }        // busy가 false면 disabled가 붙지 않는다
+button(aria-expanded={open}) { ... }   // open이 false면 aria-expanded="false"
+```
+
 **payload/context 값의 식은 발화할 때 평가한다.** 템플릿 식과 달리 값이 바뀌어도 다시 세지
 않고, 핸들러가 받는 것은 발화 시점의 값이다. 결과가 객체/배열이면 그 요소를 통째로 넘긴다.
 
