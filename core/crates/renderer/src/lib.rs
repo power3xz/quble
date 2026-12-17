@@ -508,9 +508,18 @@ impl Renderer<'_> {
                             v
                         }
                     };
-                    let value = value.dom_string();
-                    if !is_script_url(name, &value) {
-                        emit_attr(name, &value, &mut self.out);
+                    match value {
+                        Val::Bool(on) if BOOL_ATTRS.contains(&name) => {
+                            if on {
+                                emit_attr(name, "", &mut self.out);
+                            }
+                        }
+                        _ => {
+                            let value = value.dom_string();
+                            if !is_script_url(name, &value) {
+                                emit_attr(name, &value, &mut self.out);
+                            }
+                        }
                     }
                 }
                 Op::BindEvent => pc += 4,
@@ -989,6 +998,36 @@ fn is_script_url(name: &str, value: &str) -> bool {
             .starts_with("javascript:")
 }
 
+/// HTML bool 속성. 값과 상관없이 속성이 붙어 있으면 켜진 것으로 본다 - bool 값이 오면 false는
+/// 속성을 내지 않고 true는 빈 값으로 낸다. core/web/dom-tables.ts의 BOOL_ATTRS와 같다.
+const BOOL_ATTRS: [&str; 25] = [
+    "allowfullscreen",
+    "async",
+    "autofocus",
+    "autoplay",
+    "checked",
+    "controls",
+    "default",
+    "defer",
+    "disabled",
+    "formnovalidate",
+    "hidden",
+    "inert",
+    "ismap",
+    "itemscope",
+    "loop",
+    "multiple",
+    "muted",
+    "nomodule",
+    "novalidate",
+    "open",
+    "playsinline",
+    "readonly",
+    "required",
+    "reversed",
+    "selected",
+];
+
 /// ` name="value"`.
 fn emit_attr(name: &str, value: &str, out: &mut String) {
     out.push(' ');
@@ -1118,6 +1157,31 @@ mod tests {
         assert_eq!(class_attr(src, r#"{"x":"","c":true}"#), "row on");
         assert_eq!(class_attr(src, r#"{"x":"m","c":false}"#), "row m");
         assert_eq!(class_attr(src, r#"{"x":"m","c":true}"#), "row m on");
+    }
+
+    /// bool 속성에 bool 값이 오면 false는 속성을 내지 않고 true는 빈 값으로 낸다. bool 속성이 아닌
+    /// aria-expanded는 "true"/"false" 문자열로 낸다.
+    #[test]
+    fn bool_attr_is_present_only_when_true() {
+        let src = r#"
+            component C { props { on: bool } template { button(disabled={on} hidden={!on} aria-expanded={on}) { "go" } } }
+        "#;
+        let button = |data: &str| {
+            let out =
+                compiler::compile_src("entry", src, &(|_: &str, _: &str| None)).expect("컴파일");
+            let html = render(&out.bytecode, data, &[]).expect("렌더").html;
+            let start = html.find("<button").expect("<button");
+            let end = html[start..].find('>').expect(">") + start + 1;
+            html[start..end].to_string()
+        };
+        assert_eq!(
+            button(r#"{"on":false}"#),
+            r#"<button hidden="" aria-expanded="false">"#
+        );
+        assert_eq!(
+            button(r#"{"on":true}"#),
+            r#"<button disabled="" aria-expanded="true">"#
+        );
     }
 
     /// 식으로 넘긴 합성 인자는 부모가 평가한 값을 자식이 읽는다(PUSH_EXPR).
