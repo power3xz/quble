@@ -107,8 +107,48 @@ const URL_ATTRS = new Set(["href", "src", "action", "formaction"]);
 const SCHEME_LEADING = /^[\u0000- ]+/;
 const SCHEME_INNER = /[\t\n\r]/g;
 
+// HTML bool 속성. 값과 상관없이 속성이 붙어 있으면 켜진 것으로 본다 - "false"를 기록하면 켜진다.
+// core/crates/renderer의 BOOL_ATTRS와 같다.
+const BOOL_ATTRS = new Set([
+  "allowfullscreen",
+  "async",
+  "autofocus",
+  "autoplay",
+  "checked",
+  "controls",
+  "default",
+  "defer",
+  "disabled",
+  "formnovalidate",
+  "hidden",
+  "inert",
+  "ismap",
+  "itemscope",
+  "loop",
+  "multiple",
+  "muted",
+  "nomodule",
+  "novalidate",
+  "open",
+  "playsinline",
+  "readonly",
+  "required",
+  "reversed",
+  "selected",
+]);
+
 // 동적 속성 값을 단다. URL 속성에 javascript: 값이 오면 달지 않고 있던 속성도 지운다(XSS 차단).
+// bool 속성에 bool 값이 오면 false는 속성을 지우고 true는 빈 값으로 단다. 그 밖의 속성은 bool도
+// "true"/"false" 문자열로 단다(aria-expanded처럼 "false"가 뜻을 갖는다).
 export const setAttributeSafely = (el: HTMLElement, name: string, value: unknown): void => {
+  if (typeof value === "boolean" && BOOL_ATTRS.has(name)) {
+    if (value) {
+      el.setAttribute(name, "");
+    } else {
+      el.removeAttribute(name);
+    }
+    return;
+  }
   if (
     URL_ATTRS.has(name) &&
     typeof value === "string" &&
