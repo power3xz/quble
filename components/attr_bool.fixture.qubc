@@ -1,0 +1,11 @@
+component BoolAttrs {
+  props { on: bool }
+  template {
+    div() {
+      button(class="btn" disabled={on}) { "go" }
+      input(class="box" type="checkbox" checked={on} /)
+      p(class="note" hidden={!on}) { "note" }
+      button(class="menu" aria-expanded={on}) { "menu" }
+    }
+  }
+}
