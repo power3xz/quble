@@ -162,7 +162,6 @@ tag(attr=VALUE ...) { ... children ... }
 div(class="todo-item") { ... }
 h3(@click:EDIT) { ${title} }
 p() { ${description} }                       // 속성 없으면 빈 ()
-span() { "담당자: ${assignee}" }            // 문자열 안 보간 허용
 ```
 
 - 속성은 공백 구분: `Badge(text={tag} variant="outline" @click:TAG_CLICK)`
@@ -290,7 +289,7 @@ MyCard: Card(title="...") {
 | `@if (EXPR) { ... } @else { ... }` | 조건부 + 대체 |
 | `@for (IDENT [, IDENT] of EXPR) { ... }` | 반복 렌더링 (EXPR = 정수, 숫자 prop, 또는 배열). 둘째 IDENT = 회차 인덱스변수 |
 | `@click:EVENT` | DOM 이벤트 -> 컴포넌트 이벤트 위임 (속성 위치) |
-| `${EXPR}` | 표현식 보간 (자식 위치 또는 문자열 내부) |
+| `${EXPR}` | 표현식 보간 (자식 위치) |
 
 예시:
 
@@ -331,11 +330,10 @@ MyCard: Card(title="...") {
 값(EXPR)이 등장하는 위치:
 
 1. `${EXPR}` - template 자식 보간
-2. `"... ${EXPR} ..."` - 문자열 리터럴 내 보간
-3. `attr={EXPR}` - 속성 값
-4. `prop={EXPR}` - 합성 인자
-5. `@if (EXPR)` / `@for (_ of EXPR)` - 디렉티브 조건/이터러블
-6. `key: EXPR` - contexts 값, events 페이로드 값
+2. `attr={EXPR}` - 속성 값
+3. `prop={EXPR}` - 합성 인자
+4. `@if (EXPR)` / `@for (_ of EXPR)` - 디렉티브 조건/이터러블
+5. `key: EXPR` - contexts 값, events 페이로드 값
 
 **`=` 뒤는 따옴표 문자열이거나 `{}`다.** 속성 값과 합성 인자가 그렇다 - 맨 리터럴
 (`count=42`)은 안 된다. 문자열은 `"a"`, 그 밖의 값은 `{42}`/`{true}`/`{x}`로 쓴다
@@ -469,7 +467,7 @@ contexts { Area { closed: !open } }
 
 인덱스가 범위 밖이면 발화할 때 `RangeError`가 나고 핸들러는 호출되지 않는다.
 
-**`+`는 숫자 덧셈만.** 문자열을 잇는 것은 기존 보간(`"${a}${b}"`)이 한다.
+**`+`는 숫자 덧셈만.** 문자열을 잇는 연산은 없다.
 
 **`.length`는 배열과 문자열의 길이.** 같은 이름의 실제 필드가 있으면 그 필드가 먼저다
 (`props { user: { length: number } }`면 `user.length`는 그 필드를 읽는다).
