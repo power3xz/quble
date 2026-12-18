@@ -3,6 +3,7 @@
 //! MVP 스코프: 단일 컴포넌트, 문자열 속성값, 표현식 없음. 상세는 core/BYTECODE.md.
 
 mod ast;
+mod chunk;
 mod codegen;
 mod derived;
 mod diagnostic;
@@ -50,6 +51,8 @@ pub struct CompileOutput {
     pub bytecode: Box<[u8]>,
     /// 인덱스 = 모듈 전역 resId, 값 = 리소스 정규화 경로.
     pub resources: Vec<String>,
+    /// 인덱스 = 청크 번호, 값 = 청크 파일 바이트. `use lazy`가 없으면 비어 있다(docs/lazy-load.draft.md).
+    pub chunks: Vec<Box<[u8]>>,
 }
 
 /// 엔트리 소스를 직렬화된 바이트코드로 컴파일. use 그래프를 loader로 따라가
@@ -61,10 +64,12 @@ pub fn compile_src(
     loader: &impl SourceLoader,
 ) -> Result<CompileOutput, CompileError> {
     let comps = flatten::flatten(entry_path, src, loader).map_err(CompileError::Flatten)?;
-    let (bytecode, resources) = codegen::generate(&comps).map_err(CompileError::Codegen)?;
+    let (bytecode, resources, chunks) =
+        codegen::generate(&comps).map_err(CompileError::Codegen)?;
     Ok(CompileOutput {
         bytecode,
         resources,
+        chunks,
     })
 }
 

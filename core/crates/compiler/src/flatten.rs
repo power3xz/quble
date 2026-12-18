@@ -17,6 +17,9 @@ use crate::src_range::SrcRange;
 pub struct FlatComp {
     pub comp: Component,
     pub resources: Vec<String>,
+    /// 이 컴포넌트가 정의된 파일이 `use lazy`로 가져온 컴포넌트 이름들. 이 컴포넌트가 그 이름을 부르면
+    /// lazy 호출이다(chunk.rs). 리소스처럼 같은 파일의 컴포넌트가 같은 목록을 가진다.
+    pub lazy_names: Vec<String>,
     /// 이 컴포넌트가 정의된 파일. 이 컴포넌트를 codegen하다 난 에러의 range는 이 파일의
     /// 바이트 오프셋이라, 진단이 엔트리가 아니라 여기를 가리켜야 한다.
     pub origin: Origin,
@@ -420,6 +423,13 @@ fn collect(
         resources.push(canonical);
     }
 
+    let lazy_names: Vec<String> = source
+        .uses
+        .iter()
+        .filter(|u| u.lazy)
+        .flat_map(|u| u.names.iter().map(|n| n.name.clone()))
+        .collect();
+
     // 가져올 컴포넌트를 acc에 넣는다. 같은 이름이 다른 파일에서 왔으면 충돌, 같은 파일이면 다이아몬드(skip).
     // 리소스는 파일 단위 선언이라 이 파일의 모든 컴포넌트가 같은 목록을 복제해 가진다(A안).
     for comp in source.comps {
@@ -448,6 +458,7 @@ fn collect(
         ctx.acc.push(FlatComp {
             comp,
             resources: resources.clone(),
+            lazy_names: lazy_names.clone(),
             origin: from_file.clone(),
         });
     }
