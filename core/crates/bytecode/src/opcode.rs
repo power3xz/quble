@@ -99,6 +99,9 @@ pub enum Op {
     /// 그 결과 leaf를 `(STORE, 결과 leaf)`로 자식 인자 버퍼에 push한다. 슬롯 하나로 접히는 인자(`{a}`, `{user.name}`)는
     /// PushThrough/PushField로 간다. 뒤따르는 RENDER가 소비.
     PushExpr = 0x23,
+    /// SVG 요소를 연다. operand: SVG 태그 테이블 ID u16(`tags::svg_tag_name`). 런타임이 SVG
+    /// 네임스페이스로 요소를 만든다. 속성/이벤트/닫는 op는 ElemOpen과 같다.
+    ElemOpenSvg = 0x24,
 }
 
 impl Op {
@@ -141,6 +144,7 @@ impl Op {
             0x21 => Op::AttrLExpr,
             0x22 => Op::ForCountExpr,
             0x23 => Op::PushExpr,
+            0x24 => Op::ElemOpenSvg,
             _ => return None,
         })
     }
