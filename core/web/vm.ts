@@ -1659,7 +1659,7 @@ export class VM {
   // 못해, 1만 행 목록의 mount가 눈에 띄게 느려졌다(작은 도우미 u16at/nodeTop이 인라인되지 않았다).
   // 어느 V8 제약에 걸리는지는 확인하지 못했다.
   bindEvent = (
-    el: HTMLElement,
+    el: Element,
     domEventIndex: number,
     eventIndex: number,
     segment: string | null,

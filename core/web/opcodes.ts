@@ -36,6 +36,7 @@ export const OP_ATTR_G_EXPR = 0x20;
 export const OP_ATTR_L_EXPR = 0x21;
 export const OP_FOR_COUNT_EXPR = 0x22;
 export const OP_PUSH_EXPR = 0x23;
+export const OP_ELEM_OPEN_SVG = 0x24;
 
 // opcode의 operand 바이트 수를 돌려준다.
 //
@@ -62,6 +63,7 @@ export const operandLen = (op: number): number => {
     case OP_FOR_COUNT_EXPR: // expr_index: u8
       return 1;
     case OP_ELEM_OPEN:
+    case OP_ELEM_OPEN_SVG:
     case OP_TEXT:
     case OP_TEXT_VAR: // scope_index: u8, offset: u8
     case OP_RENDER:

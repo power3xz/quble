@@ -1,5 +1,5 @@
 import { NO_EDGE_START } from "./block.ts";
-import { ATTRS, TAGS } from "./dom-tables.ts";
+import { ATTRS, SVG_NAMESPACE, SVG_TAGS, TAGS } from "./dom-tables.ts";
 import {
   OP_ATTR_G,
   OP_ATTR_G_EXPR,
@@ -11,6 +11,7 @@ import {
   OP_ELEM_CLOSE_OPEN,
   OP_ELEM_END,
   OP_ELEM_OPEN,
+  OP_ELEM_OPEN_SVG,
   OP_ENTER_CONTEXT,
   OP_EXIT_CONTEXT,
   OP_FILL_SLOT_PLACEHOLDER,
@@ -243,7 +244,7 @@ export class RuntimeInterpreter {
     const parents: Node[] = [template];
     const holePcs: number[] = [];
     const holeNodeNumbers: number[] = [];
-    let pending: HTMLElement | null = null;
+    let pending: HTMLElement | SVGElement | null = null;
     let nodeCount = 0;
     let plannable = true;
     for (let pc = startPc; pc < endPc && plannable; ) {
@@ -252,6 +253,10 @@ export class RuntimeInterpreter {
       switch (op) {
         case OP_ELEM_OPEN:
           pending = document.createElement(TAGS[u16(pc)]);
+          nodeCount++;
+          break;
+        case OP_ELEM_OPEN_SVG:
+          pending = document.createElementNS(SVG_NAMESPACE, SVG_TAGS[u16(pc)]);
           nodeCount++;
           break;
         case OP_ATTR_G:
@@ -422,7 +427,7 @@ export class RuntimeInterpreter {
     }
     const fragment = document.createDocumentFragment();
     const nodeStack: Node[] = [fragment]; // 노드 스택 - DOM 부모 추적
-    let pending: HTMLElement | null = null;
+    let pending: HTMLElement | SVGElement | null = null;
     let args = [];
     let segment: string | null = null; // 다음 RENDER/BIND_EVENT가 소비할 경로 세그먼트(PUSH_PATH_SEGMENT/INDEX가 적재)
     // 다음 RENDER가 소비할 슬롯 콘텐츠(PUSH_SLOT_PLACEHOLDER_CONTENT가 적재). args와 같은 생애 -
@@ -455,6 +460,11 @@ export class RuntimeInterpreter {
         case OP_ELEM_OPEN: {
           const tag = TAGS[u16at()];
           pending = document.createElement(tag);
+          break;
+        }
+        case OP_ELEM_OPEN_SVG: {
+          const tag = SVG_TAGS[u16at()];
+          pending = document.createElementNS(SVG_NAMESPACE, tag);
           break;
         }
         case OP_ATTR_G: {
