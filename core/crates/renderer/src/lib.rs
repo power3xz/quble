@@ -476,6 +476,14 @@ impl Renderer<'_> {
                     self.out.push_str(name);
                     self.last_was_text = false;
                 }
+                Op::ElemOpenSvg => {
+                    let tag = u16at(&mut pc);
+                    let name = bytecode::tags::svg_tag_name(tag).expect("SVG 태그 ID");
+                    tags.push(name);
+                    self.out.push('<');
+                    self.out.push_str(name);
+                    self.last_was_text = false;
+                }
                 Op::AttrG | Op::AttrL => {
                     let name = u16at(&mut pc);
                     let value = u16at(&mut pc);
@@ -961,6 +969,7 @@ fn operand_len(op: Op) -> usize {
         | Op::SlotPlaceholderContentEnd => 0,
         Op::PushThrough | Op::PushExpr | Op::IfExpr | Op::TextExpr | Op::ForCountExpr => 1,
         Op::ElemOpen
+        | Op::ElemOpenSvg
         | Op::Text
         | Op::TextVar
         | Op::Render
@@ -1118,6 +1127,50 @@ mod tests {
         for (n, want) in cases {
             assert_eq!(js_number(n), want, "{n:?}");
         }
+    }
+
+    /// `ElemOpenSvg`의 operand는 SVG 태그 테이블 ID다. 이름은 그 테이블에서 읽고, SVG에는 void 요소가
+    /// 없으므로 자식 없는 요소도 닫는 태그까지 낸다.
+    #[test]
+    fn svg_elements_render_with_svg_tag_names() {
+        let mut pool = bytecode::ConstPool::new();
+        let name = pool.intern_str("Icon");
+        let view_box = pool.intern_str("viewBox");
+        let value = pool.intern_str("0 0 24 24");
+
+        let mut code = Vec::new();
+        let open_svg = |code: &mut Vec<u8>, tag: &str| {
+            code.push(Op::ElemOpenSvg as u8);
+            code.extend_from_slice(&bytecode::tags::svg_tag_id(tag).unwrap().to_le_bytes());
+        };
+        open_svg(&mut code, "svg");
+        code.push(Op::AttrL as u8);
+        code.extend_from_slice(&view_box.to_le_bytes());
+        code.extend_from_slice(&value.to_le_bytes());
+        code.push(Op::ElemCloseOpen as u8);
+        open_svg(&mut code, "path");
+        code.push(Op::ElemCloseOpen as u8);
+        code.push(Op::ElemEnd as u8);
+        code.push(Op::ElemEnd as u8);
+        code.push(Op::Halt as u8);
+
+        let defs = vec![bytecode::CompDef {
+            name_const_index: name,
+            props_type_ref: 0,
+            code_off: 0,
+            code_len: code.len() as u32,
+            events: vec![],
+            contexts: vec![],
+            exprs: vec![],
+        }];
+        let types = vec![bytecode::TypeEntry::Object(vec![])];
+        let module = bytecode::Module::new(pool, types, defs, code);
+
+        let html = render(&bytecode::encode(&module), "{}", &[]).unwrap().html;
+        assert!(
+            html.contains(r#"<svg viewBox="0 0 24 24"><path></path></svg>"#),
+            "{html}"
+        );
     }
 
     /// 소스를 컴파일해 data로 렌더하고, 첫 `<p>`의 글을 주석(앵커, 텍스트 경계 표시)을 지우고 돌려준다.
