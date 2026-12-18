@@ -139,3 +139,6 @@ pub fn svg_tag_name(id: u16) -> Option<&'static str> {
 pub fn svg_tag_id(name: &str) -> Option<u16> {
     SVG_TAGS.iter().position(|&t| t == name).map(|i| i as u16)
 }
+
+/// HTML 테이블과 SVG 테이블에 모두 있는 태그명. HTML 안에도 SVG 안에도 놓일 수 있다.
+pub const HTML_AND_SVG_TAGS: [&str; 1] = ["a"];

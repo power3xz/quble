@@ -335,6 +335,16 @@ mod tests {
         assert_eq!(tags::svg_tag_name(u16::MAX), None);
     }
 
+    /// `HTML_AND_SVG_TAGS`는 두 테이블에 모두 있는 이름과 같아야 한다. 테이블에 겹치는 이름이 늘면 실패한다.
+    #[test]
+    fn html_and_svg_tags_match_the_overlap_of_both_tables() {
+        let overlap: Vec<&str> = (0..)
+            .map_while(tags::svg_tag_name)
+            .filter(|name| tags::tag_id(name).is_some())
+            .collect();
+        assert_eq!(overlap, tags::HTML_AND_SVG_TAGS);
+    }
+
     #[test]
     fn svg_tag_table_excludes_html_only_and_unsupported() {
         assert_eq!(tags::svg_tag_id("div"), None);
