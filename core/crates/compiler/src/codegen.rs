@@ -438,6 +438,7 @@ fn generate_comp(
                 code,
                 &mut next_slot_placeholder_index,
                 &mut exprs,
+                false,
             )?;
         }
         code.push(Op::Halt as u8);
@@ -1240,6 +1241,21 @@ fn intern_expr_def(
     Ok((exprs.len() - 1) as u8)
 }
 
+/// 태그를 여는 opcode와 그 operand(태그 ID)를 정한다. 어느 테이블에도 없으면 None.
+///
+/// SVG 안(`is_inside_svg`)에서는 SVG 테이블에서만 찾는다. 밖에서는 HTML 테이블을 먼저 보고, 거기 없는
+/// 이름(`svg`, `rect` 등)만 SVG 테이블에서 찾는다 - `a`처럼 두 테이블에 다 있는 이름은 밖에서 HTML이다.
+fn elem_open_of(name: &str, is_inside_svg: bool) -> Option<(Op, u16)> {
+    let svg = || tags::svg_tag_id(name).map(|id| (Op::ElemOpenSvg, id));
+    if is_inside_svg {
+        return svg();
+    }
+    match tags::tag_id(name) {
+        Some(id) => Some((Op::ElemOpen, id)),
+        None => svg(),
+    }
+}
+
 fn emit_node(
     node: &Node,
     props: &[Prop],
@@ -1255,6 +1271,9 @@ fn emit_node(
     // 이 컴포넌트의 표현식 테이블. 연산자가 붙은 조건과 값이 여기 쌓이고 `IF_EXPR`/`TEXT_EXPR`
     // 등이 번호로 가리킨다.
     exprs: &mut Vec<ExprDef>,
+    // 부모가 SVG 요소로 열렸는가. 부모가 `svg`가 아니어도(컴포넌트 루트의 `g`, `rect`) 참이다.
+    // HTML과 이름이 같은 `a`가 어느 쪽 요소인지 이것으로 가른다.
+    is_inside_svg: bool,
 ) -> Result<bool, CodegenError> {
     // 이 노드를 그리면 지금 가지에 식 인스턴스가 실리는가 - 식 인스턴스를 만드는 opcode(TEXT_EXPR, ATTR_*_EXPR,
     // IF_EXPR, FOR_COUNT_EXPR, RENDER)를 냈으면 true다. 조건이 leaf 하나인 @if와 숫자 prop @for가 이 값으로
@@ -1295,10 +1314,10 @@ fn emit_node(
             event_bindings,
             children,
         } => {
-            let tag_id = tags::tag_id(&tag.name)
+            let (open_op, tag_id) = elem_open_of(&tag.name, is_inside_svg)
                 .ok_or_else(|| CodegenErrorKind::UnknownTag(tag.name.clone()).at(tag.range.0))?;
 
-            code.push(Op::ElemOpen as u8);
+            code.push(open_op as u8);
             code.extend_from_slice(&tag_id.to_le_bytes());
 
             // @for 직속 element(세그먼트 만드는 컴포넌트 없이)에서 이벤트가 나면 익명 인덱스
@@ -1452,6 +1471,7 @@ fn emit_node(
                     code,
                     next_slot_placeholder_index,
                     exprs,
+                    open_op == Op::ElemOpenSvg,
                 )?;
             }
 
@@ -1617,6 +1637,7 @@ fn emit_node(
                         code,
                         next_slot_placeholder_index,
                         exprs,
+                        is_inside_svg,
                     )?;
                 }
                 code.push(Op::SlotPlaceholderContentEnd as u8);
@@ -1686,6 +1707,7 @@ fn emit_node(
                         code,
                         next_slot_placeholder_index,
                         exprs,
+                        is_inside_svg,
                     )?;
                 }
                 return Ok(creates_expr_instance);
@@ -1717,6 +1739,7 @@ fn emit_node(
                     &mut body,
                     next_slot_placeholder_index,
                     exprs,
+                    is_inside_svg,
                 )?;
             }
 
@@ -1734,6 +1757,7 @@ fn emit_node(
                         &mut body,
                         next_slot_placeholder_index,
                         exprs,
+                        is_inside_svg,
                     )?;
                 }
             }
@@ -1858,6 +1882,7 @@ fn emit_node(
                     &mut body_code,
                     next_slot_placeholder_index,
                     exprs,
+                    is_inside_svg,
                 )?;
             }
 
@@ -1901,6 +1926,7 @@ fn emit_node(
                     code,
                     next_slot_placeholder_index,
                     exprs,
+                    is_inside_svg,
                 )?;
             }
 

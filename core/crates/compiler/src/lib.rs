@@ -204,7 +204,7 @@ fn fs_loader(base_canonical_path: &str, target_path: &str) -> Option<(String, St
 mod tests {
     use super::*;
     use crate::ast::{Expr, Lit, Node};
-    use bytecode::Const;
+    use bytecode::{Const, Op};
 
     /// 상수풀 인덱스의 문자열 값(테스트용). 이름/속성명 등 문자열 상수 검사에 쓴다.
     /// 문자열이 아닌 엔트리(Num/Bool)면 None.
@@ -2008,7 +2008,7 @@ mod tests {
 
     #[test]
     fn unknown_tag_errors() {
-        let src = r#"component C { template { svg( /) } }"#;
+        let src = r#"component C { template { foo( /) } }"#;
         assert!(matches!(
             compile(src),
             Err(CompileError::Codegen(flatten::Sourced {
@@ -2019,6 +2019,58 @@ mod tests {
                 ..
             }))
         ));
+    }
+
+    /// 소스를 컴파일한 모듈의 코드 바이트.
+    fn module_code_of(src: &str) -> Vec<u8> {
+        bytecode::decode(&compile(src).unwrap()).unwrap().code
+    }
+
+    /// `svg`와 SVG 전용 이름(`path`)은 ELEM_OPEN_SVG로 열고, operand는 SVG 태그 테이블 ID다.
+    #[test]
+    fn svg_elements_open_with_elem_open_svg() {
+        let code = module_code_of("component C { template { svg() { path( /) } } }");
+        let mut want = Vec::new();
+        for tag in ["svg", "path"] {
+            want.push(Op::ElemOpenSvg as u8);
+            want.extend_from_slice(&bytecode::tags::svg_tag_id(tag).unwrap().to_le_bytes());
+            want.push(Op::ElemCloseOpen as u8);
+        }
+        want.extend([Op::ElemEnd as u8, Op::ElemEnd as u8, Op::Halt as u8]);
+        assert_eq!(code, want);
+    }
+
+    /// HTML과 이름이 같은 `a`는 `svg` 안에서만 SVG 요소다 - 밖에서는 HTML 요소로 그대로 둔다.
+    #[test]
+    fn a_is_svg_only_inside_svg() {
+        let code = module_code_of("component C { template { div() { a( /) svg() { a( /) } } } }");
+        let push16 = |c: &mut Vec<u8>, v: u16| c.extend_from_slice(&v.to_le_bytes());
+        let mut want = Vec::new();
+        want.push(Op::ElemOpen as u8);
+        push16(&mut want, bytecode::tags::tag_id("div").unwrap());
+        want.push(Op::ElemCloseOpen as u8);
+        want.push(Op::ElemOpen as u8);
+        push16(&mut want, bytecode::tags::tag_id("a").unwrap());
+        want.extend([Op::ElemCloseOpen as u8, Op::ElemEnd as u8]);
+        want.push(Op::ElemOpenSvg as u8);
+        push16(&mut want, bytecode::tags::svg_tag_id("svg").unwrap());
+        want.push(Op::ElemCloseOpen as u8);
+        want.push(Op::ElemOpenSvg as u8);
+        push16(&mut want, bytecode::tags::svg_tag_id("a").unwrap());
+        want.extend([Op::ElemCloseOpen as u8, Op::ElemEnd as u8]);
+        want.extend([Op::ElemEnd as u8, Op::ElemEnd as u8, Op::Halt as u8]);
+        assert_eq!(code, want);
+    }
+
+    /// `@if`/`@for` 안에 있어도 `svg` 안이다.
+    #[test]
+    fn a_inside_svg_under_if_is_svg() {
+        let code = module_code_of(
+            "component C { props { on: bool } template { svg() { @if (on) { a( /) } } } }",
+        );
+        let a = bytecode::tags::svg_tag_id("a").unwrap().to_le_bytes();
+        let want = [Op::ElemOpenSvg as u8, a[0], a[1]];
+        assert!(code.windows(3).any(|w| w == want), "{code:?}");
     }
 
     /// self-close(`tag(attrs /)`)는 자식 없는 요소를 낸다 - void 요소가 자식 없이
@@ -5720,10 +5772,10 @@ component B { props { a: A } template { div( /) } }"#;
     #[test]
     fn diagnostic_points_at_unknown_tag() {
         assert_eq!(
-            diagnostic_of("component C {\n  template { svg( /) }\n}"),
+            diagnostic_of("component C {\n  template { foo( /) }\n}"),
             [
-                "entry:2:14: error: unknown builtin tag `svg`",
-                " 2 |   template { svg( /) }",
+                "entry:2:14: error: unknown builtin tag `foo`",
+                " 2 |   template { foo( /) }",
                 "   |              ^^^",
             ]
             .join("\n")
