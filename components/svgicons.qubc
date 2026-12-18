@@ -1,0 +1,118 @@
+use "./svgicons.css"
+
+component SvgIcons {
+  props { liked: bool, percent: number, values: number[] }
+  events {
+    TOGGLE_LIKE({ liked: liked })
+    DEC({ percent: percent })
+    INC({ percent: percent })
+  }
+  template {
+    div(class="svgicons") {
+      h1(class="svgicons__title") { "quble SVG" }
+
+      section(class="card") {
+        h2(class="card__title") { "아이콘" }
+        p(class="card__hint") { "currentColor를 써서 글자색을 따라간다. 마우스를 올려 본다." }
+        div(class="icon-grid") {
+          div(class="icon-cell") {
+            Icon() {
+              path(d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" /)
+              polyline(points="9 22 9 12 15 12 15 22" /)
+            }
+            span(class="icon-cell__name") { "home" }
+          }
+          div(class="icon-cell") {
+            Icon() {
+              circle(cx="11" cy="11" r="8" /)
+              line(x1="21" y1="21" x2="16.65" y2="16.65" /)
+            }
+            span(class="icon-cell__name") { "search" }
+          }
+          div(class="icon-cell") {
+            Icon() {
+              path(d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9" /)
+              path(d="M13.73 21a2 2 0 0 1-3.46 0" /)
+            }
+            span(class="icon-cell__name") { "bell" }
+          }
+          div(class="icon-cell") {
+            Icon() {
+              path(d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" /)
+              circle(cx="12" cy="7" r="4" /)
+            }
+            span(class="icon-cell__name") { "user" }
+          }
+          div(class="icon-cell") {
+            Icon() {
+              polygon(points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" /)
+            }
+            span(class="icon-cell__name") { "star" }
+          }
+          div(class="icon-cell") {
+            Icon() {
+              line(x1="5" y1="12" x2="19" y2="12" /)
+              polyline(points="12 5 19 12 12 19" /)
+            }
+            span(class="icon-cell__name") { "arrow" }
+          }
+        }
+      }
+
+      section(class="card") {
+        h2(class="card__title") { "클릭하는 SVG" }
+        p(class="card__hint") { "svg 요소에 @click을 달았다. class와 fill이 상태를 따라 바뀐다." }
+        svg(class={["heart", "heart--on": liked]} width="56" height="56" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill={liked ? "currentColor" : "none"} @click:TOGGLE_LIKE) {
+          path(d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z" /)
+        }
+      }
+
+      section(class="card") {
+        h2(class="card__title") { "식으로 계산하는 속성" }
+        p(class="card__hint") { "stroke-dashoffset이 percent로 계산된다." }
+        div(class="ring-row") {
+          svg(class="ring" width="120" height="120" viewBox="0 0 100 100") {
+            circle(class="ring__track" cx="50" cy="50" r="40" fill="none" stroke-width="8" /)
+            circle(class="ring__bar" cx="50" cy="50" r="40" fill="none" stroke-width="8" stroke-linecap="round" stroke-dasharray="251.2" stroke-dashoffset={251.2 - percent * 2.512} transform="rotate(-90 50 50)" /)
+            text(class="ring__label" x="50" y="57" text-anchor="middle") { ${percent} "%" }
+          }
+          div(class="ring-row__buttons") {
+            button(class="btn" @click:DEC) { "-10" }
+            button(class="btn" @click:INC) { "+10" }
+          }
+        }
+      }
+
+      section(class="card") {
+        h2(class="card__title") { "컴포넌트로 나눈 도형" }
+        p(class="card__hint") { "루트가 rect인 Bar를 @for로 반복하고, 그래디언트는 url(#id)로 참조한다." }
+        svg(class="chart" width="260" height="128" viewBox="0 0 130 64") {
+          defs() {
+            linearGradient(id="bar-gradient" x1="0" y1="0" x2="0" y2="1") {
+              stop(offset="0" stop-color="#7aa7ff" /)
+              stop(offset="1" stop-color="#3b6fd8" /)
+            }
+          }
+          @for (value, i of values) {
+            Bar(x={i * 24 + 6} h={value} /)
+          }
+        }
+      }
+    }
+  }
+}
+
+component Icon {
+  template {
+    svg(class="icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round") {
+      @slot()
+    }
+  }
+}
+
+component Bar {
+  props { x: number, h: number }
+  template {
+    rect(class="chart__bar" x={x} y={60 - h} width="16" height={h} rx="4" fill="url(#bar-gradient)" /)
+  }
+}

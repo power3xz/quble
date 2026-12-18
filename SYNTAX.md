@@ -162,7 +162,6 @@ tag(attr=VALUE ...) { ... children ... }
 div(class="todo-item") { ... }
 h3(@click:EDIT) { ${title} }
 p() { ${description} }                       // 속성 없으면 빈 ()
-span() { "담당자: ${assignee}" }            // 문자열 안 보간 허용
 ```
 
 - 속성은 공백 구분: `Badge(text={tag} variant="outline" @click:TAG_CLICK)`
@@ -215,6 +214,20 @@ HTML 파서가 구조를 바꾸는 중첩은 **컴파일 에러**다. SSR이 낸
 - `table`의 자식은 `thead`/`tbody`만, `thead`/`tbody`의 자식은 `tr`만, `tr`의 자식은 `td`/`th`만,
   `select`의 자식은 `option`만. 이 요소들 바로 아래의 텍스트와 `${}`도 안 된다.
 - `tr`은 `thead`/`tbody` 안에만, `td`/`th`는 `tr` 안에만, `thead`/`tbody`는 `table` 안에만 놓인다.
+
+### 3.1.3 SVG
+
+`svg`와 그 안의 요소를 HTML 요소와 같은 문법으로 쓴다. 쓸 수 있는 태그는 core/BYTECODE.md
+"SVG 태그 테이블"이다.
+
+```
+svg(viewBox="0 0 24 24") { path(d="M5 12l5 5L20 7" /) }
+```
+
+- `svg` 안에 `div` 같은 HTML 태그를 두면 컴파일 에러다.
+- `svg` 밖에 `rect`, `path` 같은 SVG 전용 태그를 두면 컴파일 에러다. 루트가 SVG 전용 태그인 컴포넌트는
+  정의할 수 있고, 호출한 자리를 비교한다(3.1.2와 같다).
+- `a`는 `svg` 안에서는 SVG 요소이고, 컴포넌트 최상위에서는 HTML 요소다.
 
 ### 3.2 컴포넌트 합성 / 별칭
 
@@ -290,7 +303,7 @@ MyCard: Card(title="...") {
 | `@if (EXPR) { ... } @else { ... }` | 조건부 + 대체 |
 | `@for (IDENT [, IDENT] of EXPR) { ... }` | 반복 렌더링 (EXPR = 정수, 숫자 prop, 또는 배열). 둘째 IDENT = 회차 인덱스변수 |
 | `@click:EVENT` | DOM 이벤트 -> 컴포넌트 이벤트 위임 (속성 위치) |
-| `${EXPR}` | 표현식 보간 (자식 위치 또는 문자열 내부) |
+| `${EXPR}` | 표현식 보간 (자식 위치) |
 
 예시:
 
@@ -331,11 +344,10 @@ MyCard: Card(title="...") {
 값(EXPR)이 등장하는 위치:
 
 1. `${EXPR}` - template 자식 보간
-2. `"... ${EXPR} ..."` - 문자열 리터럴 내 보간
-3. `attr={EXPR}` - 속성 값
-4. `prop={EXPR}` - 합성 인자
-5. `@if (EXPR)` / `@for (_ of EXPR)` - 디렉티브 조건/이터러블
-6. `key: EXPR` - contexts 값, events 페이로드 값
+2. `attr={EXPR}` - 속성 값
+3. `prop={EXPR}` - 합성 인자
+4. `@if (EXPR)` / `@for (_ of EXPR)` - 디렉티브 조건/이터러블
+5. `key: EXPR` - contexts 값, events 페이로드 값
 
 **`=` 뒤는 따옴표 문자열이거나 `{}`다.** 속성 값과 합성 인자가 그렇다 - 맨 리터럴
 (`count=42`)은 안 된다. 문자열은 `"a"`, 그 밖의 값은 `{42}`/`{true}`/`{x}`로 쓴다
@@ -469,7 +481,7 @@ contexts { Area { closed: !open } }
 
 인덱스가 범위 밖이면 발화할 때 `RangeError`가 나고 핸들러는 호출되지 않는다.
 
-**`+`는 숫자 덧셈만.** 문자열을 잇는 것은 기존 보간(`"${a}${b}"`)이 한다.
+**`+`는 숫자 덧셈만.** 문자열을 잇는 연산은 없다.
 
 **`.length`는 배열과 문자열의 길이.** 같은 이름의 실제 필드가 있으면 그 필드가 먼저다
 (`props { user: { length: number } }`면 `user.length`는 그 필드를 읽는다).

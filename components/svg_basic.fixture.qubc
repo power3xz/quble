@@ -1,0 +1,20 @@
+component SvgBasic {
+  props { r: number, on: bool }
+  template {
+    div() {
+      a(class="html-a" href="/x") { "go" }
+      svg(class="icon" viewBox="0 0 24 24") {
+        circle(class="dot" cx="12" cy="12" r={r} /)
+        a(class="svg-a" href="#x") {
+          path(class="shape" d="M0 0" /)
+        }
+        @if (on) {
+          rect(class="box" width="4" height="4" /)
+        }
+        linearGradient(class="grad" id="g") {
+          stop(class="stop" offset="0" /)
+        }
+      }
+    }
+  }
+}

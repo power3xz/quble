@@ -322,6 +322,38 @@ mod tests {
     }
 
     #[test]
+    fn svg_tag_table_roundtrips() {
+        assert_eq!(tags::svg_tag_id("svg"), Some(0));
+        assert_eq!(tags::svg_tag_name(0), Some("svg"));
+        for name in ["g", "path", "rect", "circle", "linearGradient", "clipPath", "feGaussianBlur"] {
+            let id = tags::svg_tag_id(name).unwrap();
+            assert_eq!(tags::svg_tag_name(id), Some(name));
+        }
+        // HTML과 겹치는 이름도 SVG 테이블에 따로 있다.
+        assert!(tags::svg_tag_id("a").is_some());
+        assert!(tags::svg_tag_id("title").is_some());
+        assert_eq!(tags::svg_tag_name(u16::MAX), None);
+    }
+
+    /// `HTML_AND_SVG_TAGS`는 두 테이블에 모두 있는 이름과 같아야 한다. 테이블에 겹치는 이름이 늘면 실패한다.
+    #[test]
+    fn html_and_svg_tags_match_the_overlap_of_both_tables() {
+        let overlap: Vec<&str> = (0..)
+            .map_while(tags::svg_tag_name)
+            .filter(|name| tags::tag_id(name).is_some())
+            .collect();
+        assert_eq!(overlap, tags::HTML_AND_SVG_TAGS);
+    }
+
+    #[test]
+    fn svg_tag_table_excludes_html_only_and_unsupported() {
+        assert_eq!(tags::svg_tag_id("div"), None);
+        assert_eq!(tags::svg_tag_id("foreignObject"), None);
+        assert_eq!(tags::svg_tag_id("script"), None);
+        assert_eq!(tags::svg_tag_id("style"), None);
+    }
+
+    #[test]
     fn opcode_from_u8() {
         assert_eq!(Op::from_u8(0x06), Some(Op::Render));
         assert_eq!(Op::from_u8(0x0c), Some(Op::If));
@@ -331,6 +363,7 @@ mod tests {
         assert_eq!(Op::from_u8(0x1e), Some(Op::IfExpr));
         assert_eq!(Op::from_u8(0x22), Some(Op::ForCountExpr));
         assert_eq!(Op::from_u8(0x23), Some(Op::PushExpr));
+        assert_eq!(Op::from_u8(0x24), Some(Op::ElemOpenSvg));
         assert_eq!(Op::from_u8(0xff), None);
     }
 

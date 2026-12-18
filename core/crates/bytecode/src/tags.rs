@@ -67,3 +67,78 @@ pub fn tag_name(id: u16) -> Option<&'static str> {
 pub fn tag_id(name: &str) -> Option<u16> {
     TAGS.iter().position(|&t| t == name).map(|i| i as u16)
 }
+
+/// SVG 태그 테이블. HTML 테이블과 ID 공간이 따로다(`ElemOpenSvg`의 operand). 추가만, 재배치 금지.
+/// `foreignObject`(안쪽이 HTML로 돌아간다), `script`, `style`은 넣지 않는다.
+const SVG_TAGS: &[&str] = &[
+    "svg",                 // 0
+    "g",                   // 1
+    "defs",                // 2
+    "symbol",              // 3
+    "use",                 // 4
+    "path",                // 5
+    "circle",              // 6
+    "ellipse",             // 7
+    "rect",                // 8
+    "line",                // 9
+    "polyline",            // 10
+    "polygon",             // 11
+    "text",                // 12
+    "tspan",               // 13
+    "textPath",            // 14
+    "image",               // 15
+    "a",                   // 16
+    "title",               // 17
+    "desc",                // 18
+    "linearGradient",      // 19
+    "radialGradient",      // 20
+    "stop",                // 21
+    "pattern",             // 22
+    "clipPath",            // 23
+    "mask",                // 24
+    "marker",              // 25
+    "filter",              // 26
+    "feBlend",             // 27
+    "feColorMatrix",       // 28
+    "feComponentTransfer", // 29
+    "feComposite",         // 30
+    "feConvolveMatrix",    // 31
+    "feDiffuseLighting",   // 32
+    "feDisplacementMap",   // 33
+    "feDistantLight",      // 34
+    "feDropShadow",        // 35
+    "feFlood",             // 36
+    "feFuncA",             // 37
+    "feFuncB",             // 38
+    "feFuncG",             // 39
+    "feFuncR",             // 40
+    "feGaussianBlur",      // 41
+    "feImage",             // 42
+    "feMerge",             // 43
+    "feMergeNode",         // 44
+    "feMorphology",        // 45
+    "feOffset",            // 46
+    "fePointLight",        // 47
+    "feSpecularLighting",  // 48
+    "feSpotLight",         // 49
+    "feTile",              // 50
+    "feTurbulence",        // 51
+    "animate",             // 52
+    "animateMotion",       // 53
+    "animateTransform",    // 54
+    "set",                 // 55
+    "mpath",               // 56
+];
+
+/// SVG 태그 ID -> 태그명. 범위를 벗어나면 None.
+pub fn svg_tag_name(id: u16) -> Option<&'static str> {
+    SVG_TAGS.get(id as usize).copied()
+}
+
+/// SVG 태그명 -> SVG 태그 ID. SVG 집합에 없으면 None.
+pub fn svg_tag_id(name: &str) -> Option<u16> {
+    SVG_TAGS.iter().position(|&t| t == name).map(|i| i as u16)
+}
+
+/// HTML 테이블과 SVG 테이블에 모두 있는 태그명. HTML 안에도 SVG 안에도 놓일 수 있다.
+pub const HTML_AND_SVG_TAGS: [&str; 1] = ["a"];

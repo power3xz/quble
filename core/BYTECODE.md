@@ -53,8 +53,8 @@ scope `["world"]` -> `<h1>Hello, world!</h1>`. (값은 문자열만. `${name}`�
   소스의 타입대로 실리고(`42`->Num, `true`->Bool), 런타임이 인덱스로 꺼내면 이미 올바른 값이다 -
   `@if` 등 소비 지점이 문자열을 다시 해석하지 않는다. 이름/텍스트/속성값은 Str.
 - 풀의 구분은 **인덱스 비트가 아니라 opcode로** 한다(#4). `ELEM_OPEN`의 operand는
-  내장 태그 ID, `ATTR_G`의 name은 전역 상수풀 ID, `ATTR_L`의 name과 모든 value/`TEXT`는
-  컴포넌트 상수풀 인덱스. (`ELEM_END`는 operand가 없다 - #5.)
+  내장 태그 ID, `ELEM_OPEN_SVG`의 operand는 SVG 태그 ID, `ATTR_G`의 name은 전역 상수풀 ID,
+  `ATTR_L`의 name과 모든 value/`TEXT`는 컴포넌트 상수풀 인덱스. (`ELEM_END`는 operand가 없다 - #5.)
 
 ### 내장 태그 테이블
 
@@ -70,7 +70,27 @@ scope `["world"]` -> `<h1>Hello, world!</h1>`. (값은 문자열만. `${name}`�
 ```
 
 추가만, 재배치 금지(예약 ID 안정). 시맨틱 태그(section~label)는 알림 패널 데모에서 편입.
-SVG 계열은 없다 - `createElementNS`와 자손 네임스페이스 전파가 필요해 이 테이블로 안 다룬다.
+SVG 요소는 이 테이블에 없다 - 네임스페이스가 달라 아래 SVG 태그 테이블이 따로 맡는다.
+
+### SVG 태그 테이블
+
+`ELEM_OPEN_SVG`의 operand가 가리키는 테이블이다. 내장 태그 테이블과 ID 공간이 따로다(둘 다 0부터).
+코드에 하드코딩하고 추가만 하며 재배치하지 않는다.
+
+```
+0:svg  1:g  2:defs  3:symbol  4:use  5:path  6:circle  7:ellipse  8:rect  9:line
+10:polyline  11:polygon  12:text  13:tspan  14:textPath  15:image  16:a  17:title
+18:desc  19:linearGradient  20:radialGradient  21:stop  22:pattern  23:clipPath
+24:mask  25:marker  26:filter  27:feBlend  28:feColorMatrix  29:feComponentTransfer
+30:feComposite  31:feConvolveMatrix  32:feDiffuseLighting  33:feDisplacementMap
+34:feDistantLight  35:feDropShadow  36:feFlood  37:feFuncA  38:feFuncB  39:feFuncG
+40:feFuncR  41:feGaussianBlur  42:feImage  43:feMerge  44:feMergeNode  45:feMorphology
+46:feOffset  47:fePointLight  48:feSpecularLighting  49:feSpotLight  50:feTile
+51:feTurbulence  52:animate  53:animateMotion  54:animateTransform  55:set  56:mpath
+```
+
+`foreignObject`(안쪽이 HTML로 돌아간다), `script`, `style`은 넣지 않았다. `a`는 두 테이블에 모두
+있고, `title`은 SVG 테이블에만 있다.
 
 ### 전역 상수풀 - 속성명
 
@@ -282,9 +302,14 @@ opcode = `u8`. operand는 뒤에 가변으로 붙는다. **operand가 어느 풀
 | `ATTR_L_EXPR`     | 0x21 | name:u16, expr_index:u8 | name=컴포넌트 상수풀, value=표현식 테이블 | 위와 같고 name만 컴포넌트 상수풀 인덱스. |
 | `FOR_COUNT_EXPR`  | 0x22 | expr_index: u8        | 컴포넌트 표현식 테이블     | 횟수를 식으로 얻는 반복(`@for (x of n)`). 식의 값이 횟수다. 숫자 prop count인데 본문을 그리면 식 인스턴스가 생길 때 `FOR_COUNT_VAR` 대신 온다(#5.2). 이후는 `FOR_COUNT_VAR`의 STORE 경우와 같다. |
 | `PUSH_EXPR`       | 0x23 | expr_index: u8        | 컴포넌트 표현식 테이블     | 식으로 넘긴 합성 인자(`Comp(x={a * b})`). 식 인스턴스를 부모 가지에 싣고 그 결과 leaf를 `(STORE, 결과 leaf)`로 자식 인자 버퍼에 push한다. 슬롯 하나로 접히는 인자는 `PUSH_THROUGH`/`PUSH_FIELD`로 간다. 뒤따르는 `RENDER`가 소비. |
+| `ELEM_OPEN_SVG`   | 0x24 | tag: u16              | SVG 태그                  | `ELEM_OPEN`과 같되 SVG 네임스페이스로 연다(런타임은 `createElementNS`, SSR은 `<TAG` 출력). 속성, 이벤트, `ELEM_CLOSE_OPEN`, `ELEM_END`는 `ELEM_OPEN`과 같다. |
 
 설계 메모:
 
+- `ELEM_OPEN`과 `ELEM_OPEN_SVG`는 컴파일러가 네임스페이스를 정해 opcode로 가른다. 런타임은 태그 이름으로
+  판정하지 않는다. `svg`와 HTML 테이블에 없는 SVG 태그(`rect` 등)는 놓인 자리와 무관하게
+  `ELEM_OPEN_SVG`다. `ELEM_OPEN_SVG`로 연 요소의 자식은 SVG 테이블에서만 태그를 찾는다. 두 테이블에 모두
+  있는 `a`는 그 안에서만 SVG 요소가 되고, 컴포넌트 최상위에서는 HTML 요소다.
 - `ELEM_END`는 operand가 없다. 트리는 항상 올바르게 중첩되므로(컴파일러 보장) END는 **가장
   최근에 연 태그**를 닫을 수밖에 없다 - 어느 태그인지 명시할 필요가 없다. 닫을 대상은 런타임이
   스택으로 안다: SSR 렌더러는 `</TAG>`를 써야 해 **태그 이름 스택**을, JS 런타임은 부모로

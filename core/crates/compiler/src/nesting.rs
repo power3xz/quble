@@ -4,6 +4,8 @@
 //! `<table><tbody><tr>`로 바뀐다. CSR은 `createElement`로 만들어 바뀌지 않으므로 두 트리가 달라져
 //! resume이 실패한다. 호출된 컴포넌트의 최상위 element와 슬롯 내용도 호출 자리의 조상과 비교한다.
 
+use bytecode::tags::{svg_tag_id, HTML_AND_SVG_TAGS};
+
 use crate::ast::{Component, Node};
 use crate::codegen::{CodegenError, CodegenErrorKind};
 use crate::flatten::{FlatComp, Sourced};
@@ -248,6 +250,38 @@ fn nearest<'a>(ancestors: &[Anc<'a>], tag: &str, stops: &[&str]) -> Option<&'a s
     None
 }
 
+/// tag가 SVG 안과 HTML 안의 경계를 어기는지 본다. 어기면 (탓할 조상 태그, 이유).
+///
+/// SVG 안인지 HTML 안인지는 양쪽에 있는 태그(`a`)를 뺀 가장 가까운 조상이 정한다.
+/// `foreignObject`를 지원하지 않아서 `svg`의 자손은 사이에 무엇이 끼어 있든 SVG 안이다. 컴포넌트
+/// 루트의 `g`처럼 조상에 `svg`가 없어도 SVG 전용 이름이 SVG 안임을 알려 준다. 그런 조상이 없으면
+/// (컴포넌트 최상위) 알 수 있는 것이 없어 None이다 - 호출 자리에서 비교한다.
+fn svg_boundary_conflict<'a>(
+    ancestors: &[Anc<'a>],
+    tag: &str,
+) -> Option<(
+    &'a str,      // 탓할 조상 태그
+    &'static str, // 이유
+)> {
+    if HTML_AND_SVG_TAGS.contains(&tag) {
+        return None;
+    }
+    let ancestor = ancestors
+        .iter()
+        .rev()
+        .find(|a| !HTML_AND_SVG_TAGS.contains(&a.tag))?;
+    let is_inside_svg = svg_tag_id(ancestor.tag).is_some();
+    let is_svg_tag = svg_tag_id(tag).is_some();
+    if is_inside_svg && !is_svg_tag {
+        return Some((ancestor.tag, "SVG elements take only SVG elements"));
+    }
+    // `svg`는 HTML 안에도 놓인다.
+    if !is_inside_svg && is_svg_tag && tag != "svg" {
+        return Some((ancestor.tag, "SVG elements must be inside <svg>"));
+    }
+    None
+}
+
 /// child가 ancestors 아래에서 파서에게 구조를 바꾸게 하면 (탓할 조상 태그, 직계 자식으로만 막히는지, 이유).
 /// 조상이 없으면(컴포넌트 최상위) 알 수 있는 것이 없어 None이다 - 호출 자리에서 비교한다.
 fn conflict<'a>(
@@ -255,6 +289,15 @@ fn conflict<'a>(
     child: &Child,
 ) -> Option<(&'a str, bool, Option<&'static str>)> {
     let parent = ancestors.last()?.tag;
+    if let Child::Tag(tag) = child {
+        if let Some((ancestor_tag, reason)) = svg_boundary_conflict(ancestors, tag) {
+            return Some((
+                ancestor_tag,
+                false, // 직계 자식만이 아니라 더 안쪽 자손도 막는다
+                Some(reason),
+            ));
+        }
+    }
     let tag = match child {
         Child::Text => {
             return match parent {
@@ -465,6 +508,78 @@ mod tests {
     fn option_inside_select_is_allowed() {
         let src = r#"component A { template { select() { option() { "x" } } } }"#;
         assert!(compile(src).is_ok());
+    }
+
+    #[test]
+    fn html_tag_inside_svg_is_rejected() {
+        let src = "component A { template { svg() { div( /) } } }";
+        assert_eq!(nesting_error(src), pair("div", "svg"));
+    }
+
+    #[test]
+    fn svg_only_tag_inside_html_is_rejected() {
+        let src = "component A { template { div() { rect( /) } } }";
+        assert_eq!(nesting_error(src), pair("rect", "div"));
+    }
+
+    /// `a`는 HTML 테이블에도 있어 어느 쪽 아래에서도 놓일 수 있고, 그 아래의 SVG 태그는 SVG 안으로 본다.
+    #[test]
+    fn a_is_allowed_under_svg_and_html() {
+        let src = r#"component A { template { svg() { a() { title() { "t" } } } } }"#;
+        assert!(compile(src).is_ok());
+        let src = r#"component A { template { div() { a() { "x" } } } }"#;
+        assert!(compile(src).is_ok());
+    }
+
+    /// `title`은 SVG 테이블에만 있다(HTML `title`은 지원하지 않는다).
+    #[test]
+    fn title_inside_html_is_rejected() {
+        let src = r#"component A { template { div() { title() { "t" } } } }"#;
+        assert_eq!(nesting_error(src), pair("title", "div"));
+    }
+
+    #[test]
+    fn svg_only_root_of_library_component_is_not_checked_alone() {
+        let src = "component Bar { template { rect( /) } }";
+        assert!(compile(src).is_ok());
+    }
+
+    #[test]
+    fn svg_only_root_called_under_svg_is_allowed() {
+        let src = r#"
+            component A { template { svg() { Bar( /) } } }
+            component Bar { template { rect( /) } }
+        "#;
+        assert!(compile(src).is_ok());
+    }
+
+    #[test]
+    fn svg_only_root_called_under_html_is_rejected() {
+        let src = r#"
+            component A { template { div() { Bar( /) } } }
+            component Bar { template { rect( /) } }
+        "#;
+        assert_eq!(nesting_error(src), pair("rect", "div"));
+    }
+
+    /// 호출 자리의 조상에 `svg`가 없어도 SVG 전용 이름(`g`)이 조상이면 SVG 안이다. `A`가 `svg` 아래에서
+    /// 쓰이는지는 `A`의 호출 자리에서 따진다.
+    #[test]
+    fn svg_only_ancestor_makes_called_svg_root_allowed() {
+        let src = r#"
+            component A { template { g() { Bar( /) } } }
+            component Bar { template { rect( /) } }
+        "#;
+        assert!(compile(src).is_ok());
+    }
+
+    #[test]
+    fn html_root_called_under_svg_is_rejected() {
+        let src = r#"
+            component A { template { svg() { Card( /) } } }
+            component Card { template { div( /) } }
+        "#;
+        assert_eq!(nesting_error(src), pair("div", "svg"));
     }
 
     #[test]

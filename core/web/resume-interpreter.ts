@@ -6,7 +6,7 @@
 // 바인딩과 이벤트 위임도 그 인스턴스의 것을 불러, 이 해석기가 건 것과 이후 건 것이 한 곳에 모인다.
 
 import { NO_EDGE_START } from "./block.ts";
-import { TAGS } from "./dom-tables.ts";
+import { SVG_TAGS, TAGS } from "./dom-tables.ts";
 import {
   OP_ATTR_G,
   OP_ATTR_G_EXPR,
@@ -18,6 +18,7 @@ import {
   OP_ELEM_CLOSE_OPEN,
   OP_ELEM_END,
   OP_ELEM_OPEN,
+  OP_ELEM_OPEN_SVG,
   OP_ENTER_CONTEXT,
   OP_EXIT_CONTEXT,
   OP_FILL_SLOT_PLACEHOLDER,
@@ -233,9 +234,10 @@ export class ResumeInterpreter {
           this.loadResource(vm, u16at());
           break;
         }
-        case OP_ELEM_OPEN: {
+        case OP_ELEM_OPEN:
+        case OP_ELEM_OPEN_SVG: {
           const openPc = pc - 1;
-          const tag = TAGS[u16at()];
+          const tag = (op === OP_ELEM_OPEN ? TAGS : SVG_TAGS)[u16at()];
           const staticEnd = this.staticEnds.get(openPc);
           if (staticEnd !== undefined) {
             // 구멍이 없는 서브트리 - 요소 하나만 받고 속성, 자식, 닫는 op를 모두 건너뛴다.
