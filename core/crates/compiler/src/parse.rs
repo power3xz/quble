@@ -585,7 +585,7 @@ impl<'a> Parser<'a> {
         }
     }
 
-    // 컴포넌트 import:  use IDENT (, IDENT)* from STRING
+    // 컴포넌트 import:  use [lazy] IDENT (, IDENT)* from STRING
     // 리소스:           use STRING
     fn parse_use_decl(&mut self) -> Result<UseDecl, ParseError> {
         // `use`부터 경로 끝까지 걸치게 - 순환(Cycle)은 이 use 자체가 원인이라 줄 전체를 탓한다.
@@ -595,11 +595,26 @@ impl<'a> Parser<'a> {
         if matches!(self.peek(), Some(Token::Str(_))) {
             return Ok(UseDecl::Resource(self.parse_str_ranged()?));
         }
+        // `lazy`는 `from`처럼 이 자리에서만 키워드다 - 다른 자리에서는 이름으로 쓸 수 있다.
+        let lazy = matches!(self.peek(), Some(Token::Ident(s)) if s == "lazy");
+        if lazy {
+            self.next()?;
+            // `lazy` 뒤에는 컴포넌트 이름이 와야 한다. `from`을 이름으로 읽으면 경로 자리를 탓하게 되고,
+            // 문자열이면 리소스에 붙인 것이다.
+            let is_name = matches!(self.peek(), Some(Token::Ident(s)) if s != "from");
+            if !is_name {
+                let kind = ParseErrorKind::Expected {
+                    want: "component name".into(),
+                    got: shown(self.peek()),
+                };
+                return Err(self.err_here(kind));
+            }
+        }
         let mut names = Vec::new();
-        names.push(self.parse_ident_ranged()?);
+        names.push(self.parse_use_name()?);
         while matches!(self.peek(), Some(Token::Comma)) {
             self.next()?;
-            names.push(self.parse_ident_ranged()?);
+            names.push(self.parse_use_name()?);
         }
         self.expect_keyword("from")?;
         let path = self.parse_str_ranged()?;
@@ -608,7 +623,22 @@ impl<'a> Parser<'a> {
             start: start.start,
             end: path.range.0.end,
         });
-        Ok(UseDecl::Component(Use { names, path, range }))
+        Ok(UseDecl::Component(Use {
+            names,
+            path,
+            lazy,
+            range,
+        }))
+    }
+
+    /// use가 가져오는 이름 하나. 이 자리의 `lazy`는 키워드라 이름으로 못 쓴다.
+    fn parse_use_name(&mut self) -> Result<Ident, ParseError> {
+        let name = self.parse_ident_ranged()?;
+        if name.name == "lazy" {
+            let kind = ParseErrorKind::ReservedName(name.name);
+            return Err(self.err_read(kind));
+        }
+        Ok(name)
     }
 
     /// 문자열 리터럴과 그 자리를 함께. 경로가 곧 탓할 대상이라(NotFound) 위치가 필요하다.

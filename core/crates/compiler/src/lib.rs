@@ -5896,6 +5896,54 @@ component B { props { a: A } template { div( /) } }"#;
         }
     }
 
+    /// `use lazy`는 컴포넌트 import에만 붙고, 뒤에 오는 이름들 전부에 걸린다.
+    #[test]
+    fn use_lazy_marks_component_import() {
+        let uses_of = |src: &str| {
+            let lexed = lexer::lex(src).unwrap();
+            parse::parse(&lexed, src.len()).unwrap().uses
+        };
+        let names_of = |u: &ast::Use| u.names.iter().map(|n| n.name.clone()).collect::<Vec<_>>();
+
+        let lazy = uses_of(r#"use lazy Chart from "./c""#);
+        assert!(lazy[0].lazy);
+        assert_eq!(names_of(&lazy[0]), ["Chart"]);
+
+        let eager = uses_of(r#"use Chart from "./c""#);
+        assert!(!eager[0].lazy);
+
+        let many = uses_of(r#"use lazy A, B from "./c""#);
+        assert!(many[0].lazy);
+        assert_eq!(names_of(&many[0]), ["A", "B"]);
+
+        // `use` 뒤가 아닌 자리에서는 이름이다.
+        assert!(compile(r#"component C { props { lazy: string } template { p() { "${lazy}" } } }"#).is_ok());
+    }
+
+    /// `lazy`는 키워드라 이름으로 못 쓰고, 리소스에는 붙지 않는다.
+    #[test]
+    fn use_lazy_rejects_misuse() {
+        // `lazy` 뒤에 이름 없이 `from`이 왔다 - `from`을 이름으로 읽어 경로 자리를 탓하면 안 된다.
+        let src = r#"use lazy from "./c""#;
+        assert_eq!(
+            error_message(src),
+            "expected component name, found `from`"
+        );
+        assert_eq!(error_snippet(src), "from");
+        // 리소스에 붙였다.
+        let src = r#"use lazy "./x.css""#;
+        assert_eq!(
+            error_message(src),
+            "expected component name, found `\"./x.css\"`"
+        );
+        assert_eq!(error_snippet(src), r#""./x.css""#);
+        // 이름 자리에 `lazy`가 왔다.
+        assert_eq!(
+            error_message(r#"use A, lazy from "./c""#),
+            "`lazy` is reserved and cannot be used as a name"
+        );
+    }
+
     /// base_dir 아래 경로는 상대경로로 줄여 낸다. 아래가 아니면 원본 그대로.
     #[test]
     fn diagnostic_shortens_path_under_base_dir() {
