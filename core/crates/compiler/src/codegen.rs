@@ -484,6 +484,8 @@ fn generate_comp(
             props_type_ref,
             code_off,
             code_len: code.len() as u32 - code_off,
+            code_chunk: None,
+            lazy_chunks: vec![],
             events,
             contexts,
             exprs,

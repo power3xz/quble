@@ -18,6 +18,7 @@ const calcTernaryCalc = (): Uint8Array =>
     ...[0, 0], // 타입 0개
     ...[1, 0], // 컴포넌트 1개
     ...[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], // 이름, props 타입, code_off, code_len
+    ...[0xff, 0xff, 0, 0], // 코드는 메인, lazy 청크 0개
     ...[0, 0, 0, 0], // 이벤트 0개, 컨텍스트 0개
     3, // exprs: 식 3개
     ...[6, 0x00, 1, 0, 0x04, 0, 0x19], // #0 LoadVar(1, 0) LoadSmallInt 0 Gt
@@ -58,11 +59,13 @@ const twoComponents = (): Uint8Array =>
     ...[0, 0], // 타입 0개
     ...[2, 0], // 컴포넌트 2개
     ...[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], // def 0: 이름, props 타입, code_off, code_len
+    ...[0xff, 0xff, 0, 0], // 코드는 메인, lazy 청크 0개
     ...[0, 0, 0, 0], // 이벤트 0개, 컨텍스트 0개
     1, // exprs: 식 1개
     ...[3, 0x00, 0, 0], // #0 LoadVar(0, 0)
     0, // expr_inputs: 항목 0개
     ...[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], // def 1: 이름, props 타입, code_off, code_len
+    ...[0xff, 0xff, 0, 0], // 코드는 메인, lazy 청크 0개
     ...[0, 0, 0, 0], // 이벤트 0개, 컨텍스트 0개
     3, // exprs: 식 3개
     ...[3, 0x00, 1, 0], // #0 LoadVar(1, 0)
@@ -91,5 +94,37 @@ test("모듈의 exprInputs는 globalExprIndex 순서이고 식 참조도 globalE
     module.defs[1].exprInputs[2],
     { kind: "calc", inputs: [1] },
     "def의 exprInputs는 localExprIndex 그대로",
+  );
+});
+
+// 컴포넌트 셋 - 메인 def, 0번 청크에 든 lazy def(받을 청크 0과 1), 1번 청크에 든 하위 def. 식과 코드는 없다.
+const chunkedDefs = (): Uint8Array => {
+  const def = (location: number[]) => [
+    ...[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], // 이름, props 타입, code_off, code_len
+    ...location, // code_chunk, lazy_chunk_count, lazy_chunks
+    ...[0, 0, 0, 0], // 이벤트 0개, 컨텍스트 0개
+    ...[0, 0], // 식 0개, expr_inputs 항목 0개
+  ];
+  return new Uint8Array([
+    ...[0x51, 0x42, 0x4c, 0x00, 0, 0], // "QBL\0", version 0
+    ...[0, 0], // 상수풀 0개
+    ...[0, 0], // 타입 0개
+    ...[3, 0], // 컴포넌트 3개
+    ...def([0xff, 0xff, 0, 0]), // 메인
+    ...def([0, 0, 2, 0, 0, 0, 1, 0]), // 0번 청크, lazy 청크 [0, 1]
+    ...def([1, 0, 0, 0]), // 1번 청크, lazy 청크 없음
+    ...[0, 0, 0, 0], // 코드 길이 0
+  ]);
+};
+
+test("def마다 코드가 있는 청크와 lazy def가 받을 청크를 읽는다", () => {
+  const { defs } = decode(chunkedDefs());
+  assert.deepEqual(
+    defs.map(({ codeChunk, lazyChunks }) => ({ codeChunk, lazyChunks })),
+    [
+      { codeChunk: null, lazyChunks: [] },
+      { codeChunk: 0, lazyChunks: [0, 1] },
+      { codeChunk: 1, lazyChunks: [] },
+    ],
   );
 });

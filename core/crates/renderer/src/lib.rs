@@ -1159,6 +1159,8 @@ mod tests {
             props_type_ref: 0,
             code_off: 0,
             code_len: code.len() as u32,
+            code_chunk: None,
+            lazy_chunks: vec![],
             events: vec![],
             contexts: vec![],
             exprs: vec![],

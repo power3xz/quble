@@ -7,6 +7,11 @@ use crate::pool::{Const, ConstPool};
 
 const MAGIC: &[u8; 4] = b"QBL\0";
 const VERSION: u16 = 0;
+// 청크 파일의 magic. 버전은 메인과 같은 VERSION을 쓴다.
+const CHUNK_MAGIC: &[u8; 4] = b"QBC\0";
+
+// def의 code_chunk가 이 값이면 코드가 메인 코드 영역에 있다(CompDef.code_chunk의 None).
+const MAIN_CODE: u16 = 0xFFFF;
 
 // 상수풀 엔트리 타입 태그(BYTECODE.md #4). 엔트리마다 앞에 1바이트.
 const TAG_STR: u8 = 0;
@@ -65,6 +70,11 @@ pub fn encode(m: &Module) -> Vec<u8> {
         put_u16(&mut out, def.props_type_ref);
         put_u32(&mut out, def.code_off);
         put_u32(&mut out, def.code_len);
+        put_u16(&mut out, def.code_chunk.unwrap_or(MAIN_CODE));
+        put_u16(&mut out, def.lazy_chunks.len() as u16);
+        for chunk in &def.lazy_chunks {
+            put_u16(&mut out, *chunk);
+        }
         // 이벤트 테이블 (BYTECODE.md #4) - event_count, [(name_const_index, fields)]
         put_u16(&mut out, def.events.len() as u16);
         for event in &def.events {
@@ -245,7 +255,32 @@ fn put_ref(out: &mut Vec<u8>, value: &FieldValue) {
     }
 }
 
+/// 청크 파일 하나 - 헤더와 코드 바이트(docs/lazy-load.draft.md). def를 나누는 정보는 메인 모듈의
+/// 컴포넌트 테이블에 있다.
+pub fn encode_chunk(code: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(4 + 2 + 4 + code.len());
+    out.extend_from_slice(CHUNK_MAGIC);
+    put_u16(&mut out, VERSION);
+    put_u32(&mut out, code.len() as u32);
+    out.extend_from_slice(code);
+    out
+}
+
 // ---- 디코딩 ----
+
+/// 청크 파일에서 코드 바이트를 꺼낸다(encode_chunk 대칭).
+pub fn decode_chunk(bytes: &[u8]) -> Result<&[u8], DecodeError> {
+    let mut r = Reader { bytes, pos: 0 };
+    if r.take(4)? != CHUNK_MAGIC {
+        return Err(DecodeError::BadMagic);
+    }
+    let version = r.u16()?;
+    if version != VERSION {
+        return Err(DecodeError::BadVersion(version));
+    }
+    let code_len = r.u32()? as usize;
+    r.take(code_len)
+}
 
 pub fn decode(bytes: &[u8]) -> Result<Module, DecodeError> {
     let mut r = Reader { bytes, pos: 0 };
@@ -281,6 +316,15 @@ pub fn decode(bytes: &[u8]) -> Result<Module, DecodeError> {
         let props_type_ref = r.u16()?;
         let code_off = r.u32()?;
         let code_len = r.u32()?;
+        let code_chunk = match r.u16()? {
+            MAIN_CODE => None,
+            chunk => Some(chunk),
+        };
+        let lazy_chunk_count = r.u16()?;
+        let mut lazy_chunks = Vec::with_capacity(lazy_chunk_count as usize);
+        for _ in 0..lazy_chunk_count {
+            lazy_chunks.push(r.u16()?);
+        }
         let event_count = r.u16()?;
         let mut events = Vec::with_capacity(event_count as usize);
         for _ in 0..event_count {
@@ -305,6 +349,8 @@ pub fn decode(bytes: &[u8]) -> Result<Module, DecodeError> {
             props_type_ref,
             code_off,
             code_len,
+            code_chunk,
+            lazy_chunks,
             events,
             contexts,
             exprs,
