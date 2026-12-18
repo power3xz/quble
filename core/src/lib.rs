@@ -56,9 +56,14 @@ pub fn json_array(items: &[String]) -> String {
 }
 
 /// 루트 컴포넌트 실행 명세(manifest) JSON. `resources`는 LOAD_RES가 인덱스로 참조하는 CSS 경로.
+/// `chunks`는 청크 번호를 인덱스로 한 청크 파일 경로 - `use lazy`가 없어 비면 필드를 생략한다.
 /// `handlers`는 짝 핸들러 JS 경로 - 없으면 필드를 생략한다(바이트 절약).
-pub fn manifest_json(resources: &[String], handlers: Option<&str>) -> String {
+pub fn manifest_json(resources: &[String], chunks: &[String], handlers: Option<&str>) -> String {
     let mut out = format!("{{\"resources\":{}", json_array(resources));
+    if !chunks.is_empty() {
+        out.push_str(",\"chunks\":");
+        out.push_str(&json_array(chunks));
+    }
     if let Some(h) = handlers {
         out.push_str(",\"handlers\":");
         out.push_str(&json_string(h));
@@ -92,12 +97,25 @@ mod tests {
     fn manifest_omits_handlers_when_none() {
         let res = vec!["res/a.css".to_string(), "res/b.css".to_string()];
         assert_eq!(
-            manifest_json(&res, None),
+            manifest_json(&res, &[], None),
             r#"{"resources":["res/a.css","res/b.css"]}"#
         );
         assert_eq!(
-            manifest_json(&res, Some("res/x.handlers.js")),
+            manifest_json(&res, &[], Some("res/x.handlers.js")),
             r#"{"resources":["res/a.css","res/b.css"],"handlers":"res/x.handlers.js"}"#
+        );
+    }
+
+    /// manifest: chunks는 있을 때만, 청크 번호 순으로.
+    #[test]
+    fn manifest_lists_chunks_when_present() {
+        let chunks = vec![
+            "res/app.1.chunk.qubb".to_string(),
+            "res/app.2.chunk.qubb".to_string(),
+        ];
+        assert_eq!(
+            manifest_json(&[], &chunks, Some("h.js")),
+            r#"{"resources":[],"chunks":["res/app.1.chunk.qubb","res/app.2.chunk.qubb"],"handlers":"h.js"}"#
         );
     }
 }

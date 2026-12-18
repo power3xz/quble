@@ -58,12 +58,28 @@ fn main() -> ExitCode {
             }
         }
     };
+    // 청크(use lazy로 나뉜 코드)도 res/에 해시 파일명으로 둔다. manifest의 chunks가 청크 번호 -> 경로다.
+    let chunks = match emit_chunks(out_dir, name, &output.chunks) {
+        Ok(paths) => paths,
+        Err(e) => {
+            eprintln!("청크 쓰기 실패: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
     let manifest_path = out_dir.join(format!("{name}.manifest.json"));
-    if let Err(e) = std::fs::write(&manifest_path, quble::manifest_json(&emitted, None)) {
+    if let Err(e) = std::fs::write(
+        &manifest_path,
+        quble::manifest_json(&emitted, &chunks, None),
+    ) {
         eprintln!("manifest 쓰기 실패 {}: {e}", manifest_path.display());
         return ExitCode::FAILURE;
     }
-    println!("{} ({} resources)", manifest_path.display(), emitted.len());
+    println!(
+        "{} ({} resources, {} chunks)",
+        manifest_path.display(),
+        emitted.len(),
+        chunks.len()
+    );
 
     println!("{} ({} bytes)", out_path.display(), bytes.len());
     ExitCode::SUCCESS
@@ -87,6 +103,23 @@ fn parse_args() -> Option<(String, String)> {
         }
     }
     Some((path?, out_dir.unwrap_or_else(|| "dist".to_string())))
+}
+
+/// 청크들을 out_dir/res/에 쓴다. 파일명은 `<엔트리 stem>.<내용해시>.chunk.qubb` - 내용이 같으면 이름이 같아
+/// 다시 빌드해도 브라우저 캐시를 그대로 쓴다. 청크 번호 순으로 산출 상대경로(`res/...`)를 반환.
+fn emit_chunks(out_dir: &Path, stem: &str, chunks: &[Box<[u8]>]) -> std::io::Result<Vec<String>> {
+    if chunks.is_empty() {
+        return Ok(Vec::new());
+    }
+    let res_dir = out_dir.join("res");
+    std::fs::create_dir_all(&res_dir)?;
+    let mut emitted = Vec::with_capacity(chunks.len());
+    for chunk in chunks {
+        let file_name = format!("{stem}.{}.chunk.qubb", quble::content_hash(chunk));
+        std::fs::write(res_dir.join(&file_name), chunk)?;
+        emitted.push(format!("res/{file_name}"));
+    }
+    Ok(emitted)
 }
 
 /// 리소스 정규화 경로들을 out_dir/res/로 복사한다. 파일명은 `<basename>.<내용해시>.css` -
