@@ -64,6 +64,10 @@ Quble의 피처 진행 상황을 도메인별로 묶었다. (일상 리팩토링
   - [x] 동적 class 배열 - `class={["row", row.cls, "on": c]}`. 참조가 섞이면 식 하나로 낮추고
     `JOIN`/`CONST_IF`로 잇는다(BYTECODE.md #4).
   - [ ] 격리. 방법 미정.
+- [ ] SVG
+  - [ ] 요소 마크업 - `svg`와 그 하위 요소를 템플릿에 직접 작성한다.
+  - [ ] SVG 가져오기 - `use svg Icon from "./check.svg"`처럼 파일이나 URL로 가져와 `Icon( /)`으로
+    사용한다.
 
 ## 데이터
 
