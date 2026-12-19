@@ -3,7 +3,8 @@
 //
 // 픽스처(components/lazy_page.fixture.qubc)의 청크는 다섯이다 - LazyCard, LazyPanel, 둘이 공유하는 LazyBadge,
 // LazyPanel 안에서 다시 lazy로 쓰는 LazyInner, 슬롯 콘텐츠를 받는 LazyFrame. LazyCard는 바로 그리는 자리와 @for
-// 행마다, LazyPanel은 @if (show) 안, LazyFrame은 @if (framed) 안에 있다.
+// 행마다, LazyPanel은 @if (show) 안, LazyFrame은 @if (framed) 안에 있다. LazyInner는 @if (hosted) 안의 LazySlotHost(lazy
+// 아님)에 슬롯 콘텐츠로도 넘긴다.
 // 청크 응답은 테스트가 release를 부를 때까지 잡아 두어, 도착 전후를 나눠 본다.
 
 import assert from "node:assert/strict";
@@ -22,6 +23,7 @@ const SHOW = 0;
 const TITLE = 1;
 const COUNT = 2;
 const FRAMED = 3;
+const HOSTED = 4;
 
 // 청크 요청을 기록하고 응답은 release까지 잡아 둔다. failFirst면 청크마다 첫 응답은 실패한다.
 const chunkServer = ({ failFirst = false } = {}) => {
@@ -54,7 +56,7 @@ const chunkServer = ({ failFirst = false } = {}) => {
 
 type TServer = ReturnType<typeof chunkServer>;
 
-const DATA = { show: false, title: "t", count: 1, framed: false, rows: [] as string[] };
+const DATA = { show: false, title: "t", count: 1, framed: false, hosted: false, rows: [] as string[] };
 
 const start = (server: TServer, data: Partial<typeof DATA> = {}, handlers: THandlers = {}) => {
   const blueprint = compile(fixture.qubb, fixture.resmap, server.fetchChunk)(0);
@@ -127,6 +129,21 @@ test("슬롯 콘텐츠는 청크가 도착해 그릴 때 들어가고, 부모 �
   inst.store.set(TITLE, "again");
   inst.store.set(FRAMED, true);
   assert.deepEqual(textsOf(host, ".frame .slotted"), ["again"], "꺼진 동안 바뀐 값");
+});
+
+test("슬롯 콘텐츠 안의 lazy 컴포넌트는 그 슬롯을 그릴 때 받는다", async () => {
+  const server = chunkServer();
+  const { inst, host } = start(server, { hosted: false, count: 3 });
+  await server.release();
+  assert.equal(server.requested.length, 2, "LazyCard 쪽만 요청 - 슬롯을 안 그려 LazyInner는 아직");
+
+  inst.store.set(HOSTED, true);
+  assert.equal(server.requested.length, 3, "슬롯을 그리면 LazyInner 청크를 요청한다");
+  assert.equal(host.querySelector(".host .inner"), null);
+  await server.release();
+  assert.deepEqual(textsOf(host, ".host .inner"), ["3"]);
+  inst.store.set(COUNT, 4);
+  assert.deepEqual(textsOf(host, ".host .inner"), ["4"]);
 });
 
 test("같은 청크는 자리, @for 행, 인스턴스가 여럿이어도 한 번만 요청한다", async () => {
