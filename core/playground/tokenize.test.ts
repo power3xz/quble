@@ -110,6 +110,15 @@ test("빈 줄에도 토큰이 하나는 있다", () => {
   }
 });
 
+test("qubc - lazy는 use 바로 뒤에서만 키워드다", () => {
+  const lines = tokenize(
+    `use lazy Chart from "./chart.qubc"
+component P { props { lazy: string } template { p() { \${lazy} } } }`,
+    "a.qubc",
+  );
+  assert.deepEqual(textsOf(lines, "keyword"), ["use", "lazy", "from", "component", "props", "template"]);
+});
+
 test("qubc - 선언 블록과 디렉티브가 모두 키워드다", () => {
   const lines = tokenize(QUBC, "a.qubc");
 
