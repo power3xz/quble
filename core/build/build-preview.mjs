@@ -2,10 +2,11 @@
 // Quble 빌드 파이프라인. quble로 .qubc를 컴파일하고, 짝 핸들러(.qubc.handlers.ts)가 있으면
 // esbuild로 번들해 manifest에 등록한 뒤, 런타임 번들(quble-runtime.js)과 진입 페이지(index.html)를
 // 함께 낸다. 결과 dist/는 자기완결 - 정적 서버에 올리면 index.html이 바로 구동된다.
-// 사용: node build-preview.mjs <path/to/component.qubc> [--data <data.json>]
+// 사용: node build-preview.mjs <path/to/component.qubc> [--data <data.json>] [--out-dir <dir>]
 // --data: 컴포넌트가 초기 props(예: @for count)를 요구하면 그 초기값 JSON을 준다. 안 주면 {}로
 //   mount돼 그 값에 걸린 렌더가 비어 나온다. 관례상 짝 파일 <component>.data.json에 둔다
 //   (예: forstress.qubc <-> forstress.data.json). entry 빌드 전 짝 data.json 유무를 확인할 것.
+// --out-dir: 산출 디렉터리. 기본은 dist/preview. 프리뷰를 둘 이상 동시에 띄울 때 서로 지우지 않게 나눈다.
 
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -25,13 +26,15 @@ const fnv1a = (bytes) => {
   return hash.toString(16).padStart(16, "0");
 };
 
-// 인자: 첫 위치 인자 = entry.qubc, --data <file> = 초기 data JSON(없으면 {}).
+// 인자: 첫 위치 인자 = entry.qubc, --data <file> = 초기 data JSON(없으면 {}), --out-dir <dir> = 산출 디렉터리.
 const args = process.argv.slice(2);
 const dataIdx = args.indexOf("--data");
 const dataFile = dataIdx >= 0 ? args[dataIdx + 1] : null;
-const entry = args.find((a, i) => !a.startsWith("--") && !(dataIdx >= 0 && i === dataIdx + 1));
+const outDirIdx = args.indexOf("--out-dir");
+const optionValueIdxs = [dataIdx, outDirIdx].filter((idx) => idx >= 0).map((idx) => idx + 1);
+const entry = args.find((a, i) => !a.startsWith("--") && !optionValueIdxs.includes(i));
 if (!entry) {
-  console.error("usage: quble-build <component.qubc> [--data <data.json>]");
+  console.error("usage: quble-build <component.qubc> [--data <data.json>] [--out-dir <dir>]");
   process.exit(1);
 }
 
@@ -42,7 +45,7 @@ if (!existsSync(quble)) {
   process.exit(1);
 }
 
-const distDir = join("dist", "preview");
+const distDir = outDirIdx >= 0 ? args[outDirIdx + 1] : join("dist", "preview");
 const stem = basename(entry).replace(/\.qubc$/, "");
 
 // dist를 비우고 시작한다 - 프리뷰는 한 컴포넌트만 담는다(이전 빌드가 누적돼 남지 않게).

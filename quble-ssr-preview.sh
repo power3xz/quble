@@ -10,7 +10,10 @@
 # 컴포넌트와 data는 quble-preview.sh와 같은 관례다(짝 파일 <name>.data.json, <name>.qubc.handlers.ts).
 # 서버가 이미 그 포트에 떠 있으면 내리고 다시 올린다.
 #
-# 사용: ./quble-ssr-preview.sh <component.qubc> [--data <data.json>]
+# --port를 주면 그 포트로 띄우고 산출물을 core/dist/preview-<port>에 낸다. 다른 포트의 프리뷰와 산출물을 나눠
+# 둘 이상을 동시에 띄울 수 있다.
+#
+# 사용: ./quble-ssr-preview.sh <component.qubc> [--data <data.json>] [--port <n>]
 #   예: ./quble-ssr-preview.sh components/todo_list.qubc --data components/todo_list.data.json
 set -euo pipefail
 
@@ -21,27 +24,30 @@ BUILD="$CORE/build"
 DIST="$CORE/dist/preview"
 
 if [ $# -lt 1 ]; then
-  echo "usage: ./quble-ssr-preview.sh <component.qubc> [--data <data.json>]" >&2
+  echo "usage: ./quble-ssr-preview.sh <component.qubc> [--data <data.json>] [--port <n>]" >&2
   exit 1
 fi
 
 # build-preview.mjs는 core/ cwd에서 돌아 산출물을 core/dist/preview에 낸다 - 인자 경로를 절대경로로 바꿔
-# cwd와 무관하게 해소되게 한다(entry, --data 파일 모두).
+# cwd와 무관하게 해소되게 한다(entry, --data 파일 모두). --port와 그 값은 이 스크립트가 읽고 넘기지 않는다.
 BUILD_ARGS=()
 ENTRY=""
-for arg in "$@"; do
-  case "$arg" in
-    --*) BUILD_ARGS+=("$arg") ;;
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --port) PORT="$2"; DIST="$CORE/dist/preview-$2"; shift 2; continue ;;
+    --*) BUILD_ARGS+=("$1") ;;
     *)
-      ABS="$(cd "$(dirname "$arg")" && pwd)/$(basename "$arg")"
+      ABS="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"
       BUILD_ARGS+=("$ABS")
       # 첫 .qubc가 entry다. --data 값은 .qubc가 아니라 건너뛴다.
-      if [ -z "$ENTRY" ] && [[ "$arg" == *.qubc ]]; then
+      if [ -z "$ENTRY" ] && [[ "$1" == *.qubc ]]; then
         ENTRY="$ABS"
       fi
       ;;
   esac
+  shift
 done
+BUILD_ARGS+=("--out-dir" "$DIST")
 STEM="$(basename "$ENTRY" .qubc)"
 
 echo "[ssr-preview] 1/4 quble, quble-ssr 바이너리 빌드"
