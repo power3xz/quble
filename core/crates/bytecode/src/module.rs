@@ -98,6 +98,11 @@ pub struct CompDef {
     pub code_off: u32,
     /// 코드 길이.
     pub code_len: u32,
+    /// 코드가 있는 곳. None이면 이 모듈의 코드 영역, Some(k)면 k번 청크 - 그때 code_off/code_len은 그
+    /// 청크의 코드 안에서의 구획이다(BYTECODE.md #4.1).
+    pub code_chunk: Option<u16>,
+    /// lazy def를 그리기 전에 받아야 할 청크 번호들. 코드가 청크에 있는 lazy def에서만 비어 있지 않다.
+    pub lazy_chunks: Vec<u16>,
     /// 이 컴포넌트 props를 하나의 Object로 묶은 타입(types 인덱스). 필드 순서 = scope 슬롯 순서.
     /// defs[0].props_type_ref가 진입점의 rootValue 풀필 구조. 핸들러 props 접근이 이 타입 워크 +
     /// argumentSourcePairs(런타임 슬롯 출처)로 해소된다.
@@ -136,5 +141,18 @@ impl Module {
     /// 컴포넌트 ID로 정의를 직접 인덱싱.
     pub fn def(&self, comp_id: u16) -> Option<&CompDef> {
         self.defs.get(comp_id as usize)
+    }
+
+    /// chunk번 청크의 코드를 이 모듈의 코드 영역 뒤에 이어 붙이고, 그 청크에 든 def들이 붙인 자리를
+    /// 가리키게 한다. 그 뒤로 그 def들은 처음부터 이 모듈에 있던 def와 같다.
+    pub fn install_chunk(&mut self, chunk: u16, code: &[u8]) {
+        let base = self.code.len() as u32;
+        self.code.extend_from_slice(code);
+        for def in &mut self.defs {
+            if def.code_chunk == Some(chunk) {
+                def.code_off += base;
+                def.code_chunk = None;
+            }
+        }
     }
 }

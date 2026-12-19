@@ -12,7 +12,7 @@ use crate::flatten::{FlatComp, Sourced};
 use crate::scope::{expr_display, fixed_ref_of, lookup_field, ForVar, ScopeError, ScopeErrorKind};
 use crate::src_range::SrcRange;
 use bytecode::{
-    encode, tags, CompDef, Const, ConstPool, ContextDef, EventDef, ExprDef, ExprOp, Field,
+    encode, encode_chunk, tags, CompDef, Const, ConstPool, ContextDef, EventDef, ExprDef, ExprOp, Field,
     FieldValue, Module, Op, TernaryOperand, TypeEntry,
 };
 
@@ -345,10 +345,35 @@ fn check_slot_placeholder_defs(
     Ok(())
 }
 
+/// 한 버퍼에 이어 만든 코드를 메인과 청크로 나눈다. 청크로 가는 def의 code_off는 그 청크 안의 위치로,
+/// 메인에 남는 def의 code_off는 새 메인 버퍼 안의 위치로 고치고 code_chunk/lazy_chunks를 plan대로 채운다.
+/// 돌려주는 값은 (메인 코드, 청크 번호 순의 청크 코드들).
+fn split_code(
+    defs: &mut [CompDef],
+    code: Vec<u8>,
+    plan: &crate::chunk::ChunkPlan,
+) -> (Vec<u8>, Vec<Vec<u8>>) {
+    let mut main = Vec::with_capacity(code.len());
+    let mut chunks = vec![Vec::new(); plan.chunk_count as usize];
+    for (id, def) in defs.iter_mut().enumerate() {
+        let body = &code[def.code_off as usize..(def.code_off + def.code_len) as usize];
+        let target = match plan.code_chunk[id] {
+            Some(chunk) => &mut chunks[chunk as usize],
+            None => &mut main,
+        };
+        def.code_off = target.len() as u32;
+        target.extend_from_slice(body);
+        def.code_chunk = plan.code_chunk[id];
+        def.lazy_chunks = plan.lazy_chunks[id].clone();
+    }
+    (main, chunks)
+}
+
 /// generate 산출물.
 type Emitted = (
-    Box<[u8]>,   /* qubb 바이트코드 */
-    Vec<String>, /* 정규화 리소스 경로 - 등장 순서가 곧 resId */
+    Box<[u8]>,      /* qubb 바이트코드 */
+    Vec<String>,    /* 정규화 리소스 경로 - 등장 순서가 곧 resId */
+    Vec<Box<[u8]>>, /* 청크 파일 - 인덱스가 청크 번호 */
 );
 
 /// 파일의 컴포넌트 정의들을 하나의 직렬화된 Module로. 컴포넌트 ID = 정의 순서.
@@ -383,8 +408,14 @@ pub fn generate(comps: &[FlatComp]) -> Result<Emitted, Sourced<CodegenError>> {
         defs.push(def);
     }
 
+    let plan = crate::chunk::plan_chunks(comps);
+    let (code, chunk_codes) = split_code(&mut defs, code, &plan);
+    let chunks = chunk_codes
+        .iter()
+        .map(|c| encode_chunk(c).into_boxed_slice())
+        .collect();
     let module = Module::new(pool, types.into_entries(), defs, code);
-    Ok((encode(&module).into_boxed_slice(), res_ids))
+    Ok((encode(&module).into_boxed_slice(), res_ids, chunks))
 }
 
 /// 컴포넌트 하나의 코드를 code에 이어붙이고 그 CompDef를 만든다. 에러는 위치(range)만 알고
@@ -484,6 +515,8 @@ fn generate_comp(
             props_type_ref,
             code_off,
             code_len: code.len() as u32 - code_off,
+            code_chunk: None,
+            lazy_chunks: vec![],
             events,
             contexts,
             exprs,

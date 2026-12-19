@@ -1,0 +1,49 @@
+// lazy_page 픽스처와 같은 화면을 use lazy 없이 그린다 - 동적 로드가 있을 때와 없을 때를 브라우저에서 비교하는
+// 용도. 템플릿, 이벤트, 핸들러, CSS가 lazy_page와 같고 컴포넌트를 모두 use로 가져와 청크가 생기지 않는다.
+use "./lazy_page.css"
+use LazyCard from "./lazy_card.fixture.qubc"
+use LazyPanel from "./lazy_panel.fixture.qubc"
+use LazyFrame from "./lazy_frame.fixture.qubc"
+use LazyInner from "./lazy_inner.fixture.qubc"
+use LazySlotHost from "./lazy_slot_host.fixture.qubc"
+
+component EagerPage {
+  props { show: bool, title: string, count: number, framed: bool, hosted: bool, rows: string[] }
+  events {
+    DEL({ rows })
+    TOGGLE_SHOW({ show })
+    TOGGLE_FRAMED({ framed })
+    TOGGLE_HOSTED({ hosted })
+  }
+  template {
+    div(class="page") {
+      div(class="toolbar") {
+        button(class="del" @click:DEL) { "첫 행 지우기" }
+        button(@click:TOGGLE_SHOW) { "LazyPanel 켜기/끄기" }
+        button(@click:TOGGLE_FRAMED) { "LazyFrame 켜기/끄기" }
+        button(@click:TOGGLE_HOSTED) { "LazySlotHost 켜기/끄기" }
+      }
+      LazyCard(title={title} /)
+      @if (show) {
+        LazyPanel(count={count} /)
+      }
+      @if (framed) {
+        LazyFrame() {
+          span(class="slotted") { ${title} }
+        }
+      }
+      @if (hosted) {
+        LazySlotHost() {
+          LazyInner(count={count} /)
+        }
+      }
+      ul() {
+        @for (row of rows) {
+          li(class="row") {
+            LazyCard(title={row} /)
+          }
+        }
+      }
+    }
+  }
+}

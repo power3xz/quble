@@ -25,6 +25,7 @@ export const vmOf = (
     globalExprBase: [],
     exprBytes,
     exprInputs,
+    installedChunks: new Set<number>(),
   };
   const vm = new VM(module, {}, [], new Set(), leaves, new Pool(), [], new RuntimeInterpreter());
   // 풀이 VM과 같은 배열을 들고 있어 채우면 풀도 본다.

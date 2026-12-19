@@ -1,0 +1,14 @@
+// lazy_page가 @if 안에서 lazy로 쓰는 패널. 안에서 LazyInner를 다시 lazy로 쓴다.
+use "./lazy_panel.css"
+use LazyBadge from "./lazy_badge.fixture.qubc"
+use lazy LazyInner from "./lazy_inner.fixture.qubc"
+
+component LazyPanel {
+  props { count: number }
+  template {
+    div(class="panel") {
+      LazyBadge(label="panel" /)
+      LazyInner(count={count} /)
+    }
+  }
+}

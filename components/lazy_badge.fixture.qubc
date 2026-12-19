@@ -1,0 +1,9 @@
+// LazyCard와 LazyPanel이 함께 쓰는 하위 컴포넌트 - 둘의 공유 청크로 간다.
+use "./lazy_badge.css"
+
+component LazyBadge {
+  props { label: string }
+  template {
+    span(class="badge") { ${label} }
+  }
+}

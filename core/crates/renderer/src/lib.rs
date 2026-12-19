@@ -22,6 +22,8 @@ pub enum RenderError {
     },
     /// 짝 마커(ELSE/IF_END, FOR_END, SLOT_PLACEHOLDER_CONTENT_END)가 없다 - 손상된 바이트코드.
     Unbalanced(&'static str),
+    /// 그려야 할 def의 코드가 든 청크를 받지 못했다. 값은 그 청크 번호다.
+    MissingChunk(u16),
 }
 
 impl From<DecodeError> for RenderError {
@@ -32,25 +34,39 @@ impl From<DecodeError> for RenderError {
 
 /// SSR 결과. html은 루트 인스턴스의 노드들, links는 LOAD_RES가 처음 만난 순서의 리소스 URL(중복 없음)
 /// - 런타임은 `<link>`를 본문이 아니라 `document.head`에 넣으므로 따로 돌려준다.
+///
+/// chunks는 그린 lazy def들의 lazy_chunks를 합친 청크 번호다(중복 없이 작은 번호부터). resume하는 클라이언트가
+/// 이 청크를 먼저 설치해야 SSR처럼 lazy 자리를 바로 그려 블록 번호가 맞는다.
 #[derive(Debug)]
 pub struct Rendered {
     pub html: String,
     pub links: Vec<String>,
+    pub chunks: Vec<u16>,
 }
 
-/// qubb를 디코드해 진입점(def 0)을 data(루트 props JSON 문자열)로 렌더한다.
-pub fn render(bytes: &[u8], data: &str, resources: &[String]) -> Result<Rendered, RenderError> {
+/// qubb를 디코드해 진입점(def 0)을 data(루트 props JSON 문자열)로 렌더한다. chunks는 청크 파일 바이트를 청크
+/// 번호 순으로 받는다 - lazy 자리도 바로 그린다.
+pub fn render(
+    bytes: &[u8],
+    chunks: &[Vec<u8>],
+    data: &str,
+    resources: &[String],
+) -> Result<Rendered, RenderError> {
     let data = json::parse(data).map_err(RenderError::Json)?;
-    render_value(bytes, &data, resources)
+    render_value(bytes, chunks, &data, resources)
 }
 
 /// render와 같되 data를 이미 만든 값으로 받는다 - 같은 data로 여러 번 렌더하는 쪽이 파싱을 한 번만 한다.
 pub fn render_value(
     bytes: &[u8],
+    chunks: &[Vec<u8>],
     data: &Json,
     resources: &[String],
 ) -> Result<Rendered, RenderError> {
-    let module = bytecode::decode(bytes)?;
+    let mut module = bytecode::decode(bytes)?;
+    for (chunk, chunk_file) in chunks.iter().enumerate() {
+        module.install_chunk(chunk as u16, bytecode::decode_chunk(chunk_file)?);
+    }
     let mut store = Store::default();
     let root_pairs = plant_root(&module, data, &mut store);
     let def = module.def(0).expect("진입점 def 0");
@@ -64,6 +80,7 @@ pub fn render_value(
         next_block: 0,
         last_was_text: false,
         derived: Vec::new(),
+        used_chunks: Vec::new(),
     };
     // 루트도 @if 블록 하나다(런타임 openRootBlock) - 앵커가 루트 노드들 맨 앞에 선다.
     r.if_block_anchor();
@@ -75,9 +92,12 @@ pub fn render_value(
         start + def.code_len as usize,
         &[],
     )?;
+    r.used_chunks.sort_unstable();
+    r.used_chunks.dedup();
     Ok(Rendered {
         html: r.out,
         links: r.links,
+        chunks: r.used_chunks,
     })
 }
 
@@ -372,6 +392,8 @@ struct Renderer<'m> {
     last_was_text: bool,
     /// PUSH_EXPR가 평가한 파생 값들(Slot::Derived가 인덱스로 가리킨다). 합성마다 쌓이고 비우지 않는다.
     derived: Vec<Val>,
+    /// RENDER한 def들의 lazy_chunks. lazy def가 아니면 비어 있어 더해지는 게 없다. 끝나고 정렬해 중복을 뺀다.
+    used_chunks: Vec<u16>,
 }
 
 /// 이웃한 두 텍스트 노드 사이의 경계. HTML 파서는 붙은 텍스트를 하나로 합치므로, resume이 노드를
@@ -608,6 +630,10 @@ impl Renderer<'_> {
                 Op::Render => {
                     let child_id = u16at(&mut pc);
                     let child = module.def(child_id).expect("자식 def");
+                    if let Some(chunk) = child.code_chunk {
+                        return Err(RenderError::MissingChunk(chunk));
+                    }
+                    self.used_chunks.extend_from_slice(&child.lazy_chunks);
                     let mut child_pairs = std::mem::take(&mut args);
                     let child_slots = std::mem::take(&mut pending_slots);
                     let child_start = child.code_off as usize;
@@ -1159,6 +1185,8 @@ mod tests {
             props_type_ref: 0,
             code_off: 0,
             code_len: code.len() as u32,
+            code_chunk: None,
+            lazy_chunks: vec![],
             events: vec![],
             contexts: vec![],
             exprs: vec![],
@@ -1166,7 +1194,7 @@ mod tests {
         let types = vec![bytecode::TypeEntry::Object(vec![])];
         let module = bytecode::Module::new(pool, types, defs, code);
 
-        let html = render(&bytecode::encode(&module), "{}", &[]).unwrap().html;
+        let html = render(&bytecode::encode(&module), &[], "{}", &[]).unwrap().html;
         assert!(
             html.contains(r#"<svg viewBox="0 0 24 24"><path></path></svg>"#),
             "{html}"
@@ -1176,7 +1204,7 @@ mod tests {
     /// 소스를 컴파일해 data로 렌더하고, 첫 `<p>`의 글을 주석(앵커, 텍스트 경계 표시)을 지우고 돌려준다.
     fn p_text(src: &str, data: &str) -> Result<String, RenderError> {
         let out = compiler::compile_src("entry", src, &(|_: &str, _: &str| None)).expect("컴파일");
-        let html = render(&out.bytecode, data, &[])?.html;
+        let html = render(&out.bytecode, &[], data, &[])?.html;
         let start = html.find("<p>").expect("<p>") + "<p>".len();
         let end = html[start..].find("</p>").expect("</p>") + start;
         Ok(strip_comments(&html[start..end]))
@@ -1195,7 +1223,7 @@ mod tests {
     /// 소스를 컴파일해 data로 렌더하고, 첫 `class="..."`의 값을 돌려준다.
     fn class_attr(src: &str, data: &str) -> String {
         let out = compiler::compile_src("entry", src, &(|_: &str, _: &str| None)).expect("컴파일");
-        let html = render(&out.bytecode, data, &[]).expect("렌더").html;
+        let html = render(&out.bytecode, &[], data, &[]).expect("렌더").html;
         let start = html.find("class=\"").expect("class=\"") + "class=\"".len();
         let end = html[start..].find('"').expect("닫는 따옴표") + start;
         html[start..end].to_string()
@@ -1222,7 +1250,7 @@ mod tests {
         let button = |data: &str| {
             let out =
                 compiler::compile_src("entry", src, &(|_: &str, _: &str| None)).expect("컴파일");
-            let html = render(&out.bytecode, data, &[]).expect("렌더").html;
+            let html = render(&out.bytecode, &[], data, &[]).expect("렌더").html;
             let start = html.find("<button").expect("<button");
             let end = html[start..].find('>').expect(">") + start + 1;
             html[start..end].to_string()
@@ -1337,7 +1365,7 @@ mod tests {
     fn calcs_with_same_code_read_their_own_inputs() {
         let src = "component C { props { ok: bool, price: number, base: number } template { p() { ${base - (ok ? price : 0)} } p() { ${base - (ok ? 0 : price)} } } }";
         let out = compiler::compile_src("entry", src, &(|_: &str, _: &str| None)).expect("컴파일");
-        let html = render(&out.bytecode, r#"{"ok":true,"price":3,"base":10}"#, &[])
+        let html = render(&out.bytecode, &[], r#"{"ok":true,"price":3,"base":10}"#, &[])
             .unwrap()
             .html;
         let texts: Vec<String> = html
@@ -1346,6 +1374,133 @@ mod tests {
             .map(|rest| strip_comments(&rest[..rest.find("</p>").expect("</p>")]))
             .collect();
         assert_eq!(texts, vec!["7", "10"], "html: {html}");
+    }
+
+    /// lazy 렌더 테스트의 소스. Page가 Card는 바로, Panel은 `@if (show)` 안에서, Row는 `@for` 안에서 lazy로 쓴다.
+    /// Card와 Panel은 Badge를 함께 쓰고(공유 청크), Panel은 안에서 Inner를 다시 lazy로 쓴다.
+    const LAZY_PAGE: &str = r#"
+        use lazy Card from "card.qubc"
+        use lazy Panel from "panel.qubc"
+        use lazy Row from "row.qubc"
+        component Page {
+          props { show: bool, rows: string[] }
+          template {
+            div() {
+              Card( /)
+              @if (show) { Panel( /) }
+              @for (row of rows) { Row(label={row} /) }
+            }
+          }
+        }"#;
+    const LAZY_FILES: &[(&str, &str)] = &[
+        (
+            "card.qubc",
+            r#"use Badge from "badge.qubc"
+            component Card { template { section(class="card") { Badge( /) } } }"#,
+        ),
+        (
+            "panel.qubc",
+            r#"use Badge from "badge.qubc"
+            use lazy Inner from "inner.qubc"
+            component Panel { template { div(class="panel") { Badge( /) Inner( /) } } }"#,
+        ),
+        (
+            "badge.qubc",
+            r#"component Badge { template { span(class="badge") { "b" } } }"#,
+        ),
+        (
+            "inner.qubc",
+            r#"component Inner { template { p(class="inner") { "i" } } }"#,
+        ),
+        (
+            "row.qubc",
+            r#"component Row { props { label: string } template { li() { ${label} } } }"#,
+        ),
+    ];
+
+    /// 여러 파일을 컴파일한다. 파일 목록에서 경로가 같은 것을 읽는다.
+    fn compile_files(entry: &str, files: &[(&str, &str)]) -> compiler::CompileOutput {
+        let loader = |_base: &str, target: &str| {
+            files
+                .iter()
+                .find(|(path, _)| *path == target)
+                .map(|(path, src)| (path.to_string(), src.to_string()))
+        };
+        compiler::compile_src("entry", entry, &loader).expect("컴파일")
+    }
+
+    /// 컴파일 결과를 청크 전부와 함께 렌더한다.
+    fn render_with_chunks(out: &compiler::CompileOutput, data: &str) -> Result<Rendered, RenderError> {
+        let chunks: Vec<Vec<u8>> = out.chunks.iter().map(|chunk| chunk.to_vec()).collect();
+        render(&out.bytecode, &chunks, data, &[])
+    }
+
+    /// 이름이 name인 def의 lazy_chunks.
+    fn lazy_chunks_of(out: &compiler::CompileOutput, name: &str) -> Vec<u16> {
+        let module = bytecode::decode(&out.bytecode).expect("디코드");
+        (0..)
+            .map_while(|id| module.def(id))
+            .find(|def| const_str(&module, def.name_const_index) == name)
+            .expect("def")
+            .lazy_chunks
+            .clone()
+    }
+
+    /// 여러 def의 lazy_chunks를 합쳐 중복 없이 번호 순으로.
+    fn union_of(out: &compiler::CompileOutput, names: &[&str]) -> Vec<u16> {
+        let mut chunks: Vec<u16> = names.iter().flat_map(|name| lazy_chunks_of(out, name)).collect();
+        chunks.sort_unstable();
+        chunks.dedup();
+        chunks
+    }
+
+    /// lazy 컴포넌트는 `use lazy`를 뺀 같은 소스와 같은 HTML로 그린다 - SSR은 빈 자리를 열지 않는다.
+    #[test]
+    fn lazy_component_renders_like_eager() {
+        let data = r#"{"show":true,"rows":["a","b"]}"#;
+        let lazy = render_with_chunks(&compile_files(LAZY_PAGE, LAZY_FILES), data).unwrap();
+        let eager_files: Vec<(&str, String)> =
+            LAZY_FILES.iter().map(|(path, src)| (*path, src.replace("use lazy", "use"))).collect();
+        let eager_files: Vec<(&str, &str)> =
+            eager_files.iter().map(|(path, src)| (*path, src.as_str())).collect();
+        let eager = render_with_chunks(
+            &compile_files(&LAZY_PAGE.replace("use lazy", "use"), &eager_files),
+            data,
+        )
+        .unwrap();
+        assert_eq!(lazy.html, eager.html);
+        assert!(lazy.html.contains(r#"<p class="inner">"#), "{}", lazy.html);
+        assert_eq!(eager.chunks, Vec::<u16>::new());
+    }
+
+    /// 사용한 청크는 그린 lazy def의 lazy_chunks만이다. 꺼진 `@if`와 행이 0개인 `@for` 안의 lazy는 빠지고, 중첩
+    /// lazy는 안쪽을 그릴 때 더해진다. 공유 청크는 한 번만, 번호 순으로 낸다.
+    #[test]
+    fn used_chunks_are_those_of_rendered_lazy_defs() {
+        let out = compile_files(LAZY_PAGE, LAZY_FILES);
+        let card_only = render_with_chunks(&out, r#"{"show":false,"rows":[]}"#).unwrap();
+        assert_eq!(card_only.chunks, union_of(&out, &["Card"]));
+
+        let all = render_with_chunks(&out, r#"{"show":true,"rows":["a"]}"#).unwrap();
+        assert_eq!(all.chunks, union_of(&out, &["Card", "Panel", "Inner", "Row"]));
+        assert_eq!(all.chunks.len(), out.chunks.len(), "청크 전부를 썼다");
+    }
+
+    /// 그려야 할 lazy def의 청크를 받지 못했으면 MissingChunk다.
+    #[test]
+    fn missing_chunk_is_an_error() {
+        let out = compile_files(LAZY_PAGE, LAZY_FILES);
+        let card_code_chunk = {
+            let module = bytecode::decode(&out.bytecode).unwrap();
+            (0..)
+                .map_while(|id| module.def(id))
+                .find(|def| const_str(&module, def.name_const_index) == "Card")
+                .unwrap()
+                .code_chunk
+                .unwrap()
+        };
+        let result = render(&out.bytecode, &[], r#"{"show":false,"rows":[]}"#, &[]);
+        assert_eq!(result.unwrap_err(), RenderError::MissingChunk(card_code_chunk));
     }
 
     /// 고르지 않은 갈래는 평가하지 않는다 - i가 범위 밖이어도 `rows[i]`를 읽지 않아 IndexOutOfRange가 나지 않는다.

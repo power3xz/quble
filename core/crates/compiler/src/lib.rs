@@ -3,6 +3,7 @@
 //! MVP 스코프: 단일 컴포넌트, 문자열 속성값, 표현식 없음. 상세는 core/BYTECODE.md.
 
 mod ast;
+mod chunk;
 mod codegen;
 mod derived;
 mod diagnostic;
@@ -50,6 +51,8 @@ pub struct CompileOutput {
     pub bytecode: Box<[u8]>,
     /// 인덱스 = 모듈 전역 resId, 값 = 리소스 정규화 경로.
     pub resources: Vec<String>,
+    /// 인덱스 = 청크 번호, 값 = 청크 파일 바이트. `use lazy`가 없으면 비어 있다(BYTECODE.md #4.1).
+    pub chunks: Vec<Box<[u8]>>,
 }
 
 /// 엔트리 소스를 직렬화된 바이트코드로 컴파일. use 그래프를 loader로 따라가
@@ -61,10 +64,12 @@ pub fn compile_src(
     loader: &impl SourceLoader,
 ) -> Result<CompileOutput, CompileError> {
     let comps = flatten::flatten(entry_path, src, loader).map_err(CompileError::Flatten)?;
-    let (bytecode, resources) = codegen::generate(&comps).map_err(CompileError::Codegen)?;
+    let (bytecode, resources, chunks) =
+        codegen::generate(&comps).map_err(CompileError::Codegen)?;
     Ok(CompileOutput {
         bytecode,
         resources,
+        chunks,
     })
 }
 
@@ -186,10 +191,42 @@ fn relative_to<'a>(dir: &str, path: &'a str) -> Option<&'a str> {
 /// 파일 경로로 컴파일. 엔트리 파일을 읽고, use는 importer 파일 기준 상대경로를
 /// 정규화한 절대경로로 해소한다(파일시스템 loader).
 pub fn compile_file(path: &str) -> Result<CompileOutput, CompileError> {
+    let (entry, src) = read_entry(path)?;
+    compile_src(&entry, &src, &fs_loader)
+}
+
+/// compile_file과 같되 use lazy가 있어도 청크를 나누지 않는다 - 모든 def의 코드가 qubb에 든다. 산출물을 하나로만
+/// 내는 도구(quble-serve, quble-bytecode)가 쓴다.
+pub fn compile_file_unsplit(path: &str) -> Result<CompileOutput, CompileError> {
+    let (entry, src) = read_entry(path)?;
+    compile_src_unsplit(&entry, &src, &fs_loader)
+}
+
+/// compile_src와 같되 lazy 표시를 지워 청크를 나누지 않는다.
+fn compile_src_unsplit(
+    entry_path: &str,
+    src: &str,
+    loader: &impl SourceLoader,
+) -> Result<CompileOutput, CompileError> {
+    let mut comps = flatten::flatten(entry_path, src, loader).map_err(CompileError::Flatten)?;
+    for comp in &mut comps {
+        comp.lazy_names.clear();
+    }
+    let (bytecode, resources, chunks) =
+        codegen::generate(&comps).map_err(CompileError::Codegen)?;
+    Ok(CompileOutput {
+        bytecode,
+        resources,
+        chunks,
+    })
+}
+
+/// 엔트리 파일을 정규화한 절대경로와 소스로 읽는다.
+fn read_entry(path: &str) -> Result<(String, String), CompileError> {
     let not_found = || CompileError::EntryNotFound(path.to_string());
     let entry = std::fs::canonicalize(path).map_err(|_| not_found())?;
     let src = std::fs::read_to_string(&entry).map_err(|_| not_found())?;
-    compile_src(&entry.to_string_lossy(), &src, &fs_loader)
+    Ok((entry.to_string_lossy().into_owned(), src))
 }
 
 /// 파일시스템 loader: base 파일의 디렉터리 기준으로 target을 풀어 정규화한 절대경로와 소스를 반환.
@@ -1698,6 +1735,8 @@ mod tests {
                 props_type_ref: 0,
                 code_off: 0,
                 code_len: code.len() as u32,
+                code_chunk: None,
+                lazy_chunks: vec![],
                 events: vec![],
                 contexts: vec![],
                 exprs: vec![],
@@ -5894,6 +5933,82 @@ component B { props { a: A } template { div( /) } }"#;
         for src in cases {
             assert_eq!(error_message(src), rejected, "{src}");
         }
+    }
+
+    /// unsplit은 use lazy가 있어도 청크를 내지 않고 모든 def의 코드를 qubb에 둔다.
+    #[test]
+    fn unsplit_keeps_lazy_defs_in_main() {
+        let files = [(
+            "lazy.qubc",
+            r#"component Lazy { template { p() { "lazy" } } }"#,
+        )];
+        let loader = |_base: &str, target: &str| {
+            files
+                .iter()
+                .find(|(path, _)| target.ends_with(path))
+                .map(|(path, src)| (path.to_string(), src.to_string()))
+        };
+        let page = r#"
+            use lazy Lazy from "./lazy.qubc"
+            component Page { template { div() { Lazy( /) } } }
+        "#;
+        assert_eq!(compile_src("page", page, &loader).unwrap().chunks.len(), 1, "나누면 청크 하나");
+
+        let out = compile_src_unsplit("page", page, &loader).unwrap();
+        assert!(out.chunks.is_empty());
+        let module = bytecode::decode(&out.bytecode).unwrap();
+        for def in (0..).map_while(|id| module.def(id)) {
+            assert_eq!(def.code_chunk, None);
+            assert!(def.lazy_chunks.is_empty());
+        }
+    }
+
+    /// `use lazy`는 컴포넌트 import에만 붙고, 뒤에 오는 이름들 전부에 걸린다.
+    #[test]
+    fn use_lazy_marks_component_import() {
+        let uses_of = |src: &str| {
+            let lexed = lexer::lex(src).unwrap();
+            parse::parse(&lexed, src.len()).unwrap().uses
+        };
+        let names_of = |u: &ast::Use| u.names.iter().map(|n| n.name.clone()).collect::<Vec<_>>();
+
+        let lazy = uses_of(r#"use lazy Chart from "./c""#);
+        assert!(lazy[0].lazy);
+        assert_eq!(names_of(&lazy[0]), ["Chart"]);
+
+        let eager = uses_of(r#"use Chart from "./c""#);
+        assert!(!eager[0].lazy);
+
+        let many = uses_of(r#"use lazy A, B from "./c""#);
+        assert!(many[0].lazy);
+        assert_eq!(names_of(&many[0]), ["A", "B"]);
+
+        // `use` 뒤가 아닌 자리에서는 이름이다.
+        assert!(compile(r#"component C { props { lazy: string } template { p() { "${lazy}" } } }"#).is_ok());
+    }
+
+    /// `lazy`는 키워드라 이름으로 못 쓰고, 리소스에는 붙지 않는다.
+    #[test]
+    fn use_lazy_rejects_misuse() {
+        // `lazy` 뒤에 이름 없이 `from`이 왔다 - `from`을 이름으로 읽어 경로 자리를 탓하면 안 된다.
+        let src = r#"use lazy from "./c""#;
+        assert_eq!(
+            error_message(src),
+            "expected component name, found `from`"
+        );
+        assert_eq!(error_snippet(src), "from");
+        // 리소스에 붙였다.
+        let src = r#"use lazy "./x.css""#;
+        assert_eq!(
+            error_message(src),
+            "expected component name, found `\"./x.css\"`"
+        );
+        assert_eq!(error_snippet(src), r#""./x.css""#);
+        // 이름 자리에 `lazy`가 왔다.
+        assert_eq!(
+            error_message(r#"use A, lazy from "./c""#),
+            "`lazy` is reserved and cannot be used as a name"
+        );
     }
 
     /// base_dir 아래 경로는 상대경로로 줄여 낸다. 아래가 아니면 원본 그대로.

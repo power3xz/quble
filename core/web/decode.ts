@@ -12,6 +12,9 @@ const TYPE_SCALAR = 0;
 const TYPE_OBJECT = 1;
 const TYPE_ARRAY = 2;
 
+// def의 code_chunk가 이 값이면 코드가 메인 코드 영역에 있다. Rust serialize MAIN_CODE 대칭.
+const MAIN_CODE = 0xffff;
+
 export type TField = [number, number];
 export type TType = { tag: "scalar" } | { tag: "object"; fields: TField[] } | { tag: "array"; elemTypeRef: number };
 export type TRef = { tag: number; ref: number; offset: number };
@@ -30,6 +33,11 @@ type TComponentDef = {
   propsTypeRef: number;
   codeOff: number;
   codeLen: number;
+  // 코드가 있는 곳. null이면 이 모듈의 코드 영역, 숫자면 그 번호의 청크 - 그때 codeOff/codeLen은 그 청크의
+  // 코드 안에서의 구획이다(BYTECODE.md #4.1).
+  codeChunk: number | null;
+  // lazy def를 그리기 전에 받아야 할 청크 번호들. 코드가 청크에 있는 lazy def에서만 비어 있지 않다.
+  lazyChunks: number[];
   events: TEventEntry[];
   contexts: TEventEntry[];
   // 이 컴포넌트가 쓰는 표현식들(후위 표기 바이트). IF_EXPR의 expr_index(localExprIndex)가 이 배열의 인덱스.
@@ -52,6 +60,8 @@ export type TModule = {
   exprBytes: Uint8Array[];
   // globalExprIndex -> 식의 입력. defs[].exprInputs와 달리 삼항 피연산자와 계산 식 입력의 식 번호가 globalExprIndex다.
   exprInputs: TExprInputs[];
+  // 설치한 청크 번호. installChunk가 넣는다.
+  installedChunks: Set<number>;
 };
 
 class Reader {
@@ -258,6 +268,13 @@ export const decode = (bytes: TQubleBytecode): TModule => {
     const propsTypeRef = r.u16();
     const codeOff = r.u32();
     const codeLen = r.u32();
+    const codeChunkRaw = r.u16();
+    const codeChunk = codeChunkRaw === MAIN_CODE ? null : codeChunkRaw;
+    const lazyChunkCount = r.u16();
+    const lazyChunks = [];
+    for (let i = 0; i < lazyChunkCount; i++) {
+      lazyChunks.push(r.u16());
+    }
     // 이벤트 테이블 (BYTECODE.md #4) - event_count, [(nameConstIndex, fields)]
     const eventCount = r.u16();
     const events = [];
@@ -280,7 +297,18 @@ export const decode = (bytes: TQubleBytecode): TModule => {
     globalExprBase.push(exprBytes.length);
     globalExprInputs.push(...rebaseExprInputs(exprInputs, exprBytes.length));
     exprBytes.push(...exprBytecodes);
-    defs.push({ nameConstIndex, propsTypeRef, codeOff, codeLen, events, contexts, exprBytecodes, exprInputs });
+    defs.push({
+      nameConstIndex,
+      propsTypeRef,
+      codeOff,
+      codeLen,
+      codeChunk,
+      lazyChunks,
+      events,
+      contexts,
+      exprBytecodes,
+      exprInputs,
+    });
   }
 
   const codeLen = r.u32();
@@ -298,5 +326,37 @@ export const decode = (bytes: TQubleBytecode): TModule => {
     globalExprBase,
     exprBytes,
     exprInputs: globalExprInputs,
+    installedChunks: new Set(),
   };
+};
+
+// 청크 파일에서 코드 바이트를 꺼낸다. Rust decode_chunk 대칭(BYTECODE.md #4.1).
+export const decodeChunk = (bytes: Uint8Array): Uint8Array => {
+  const r = new Reader(bytes);
+  const magic = r.take(4);
+  if (!(magic[0] === 0x51 && magic[1] === 0x42 && magic[2] === 0x43 && magic[3] === 0x00)) {
+    throw new Error("bad chunk magic"); // "QBC\0"
+  }
+  const version = r.u16();
+  if (version !== 0) {
+    throw new Error(`bad chunk version ${version}`);
+  }
+  return r.take(r.u32());
+};
+
+// chunk번 청크의 코드를 모듈 코드 뒤에 이어 붙이고, 그 청크에 든 def들이 붙인 자리를 가리키게 한다. Rust
+// Module::install_chunk 대칭. 코드 버퍼를 새로 만들므로 module.code를 미리 잡아 둔 쪽은 다시 읽어야 한다.
+export const installChunk = (module: TModule, chunk: number, code: Uint8Array): void => {
+  const base = module.code.length;
+  const joined = new Uint8Array(base + code.length);
+  joined.set(module.code);
+  joined.set(code, base);
+  module.code = joined;
+  module.installedChunks.add(chunk);
+  for (const def of module.defs) {
+    if (def.codeChunk === chunk) {
+      def.codeOff += base;
+      def.codeChunk = null;
+    }
+  }
 };

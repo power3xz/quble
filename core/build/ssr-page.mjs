@@ -18,11 +18,13 @@ import { join, normalize } from "node:path";
 const escapeHtml = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
 // quble-ssr로 렌더한다. 리소스는 manifest의 상대 경로 그대로 넘기고 quble-ssr는 만난 것을 그대로 돌려준다.
+// manifest의 청크 파일은 `--chunk`로 모두 넘겨 lazy 자리도 그린다. chunks는 그린 lazy 컴포넌트가 받을 청크 번호다.
 // dataFile - 렌더할 data. 없으면 distDir의 data.json.
 export const renderSsr = (distDir, stem, ssrBin, dataFile = join(distDir, "data.json")) => {
   const manifest = JSON.parse(readFileSync(join(distDir, `${stem}.manifest.json`), "utf8"));
+  const chunkArgs = (manifest.chunks ?? []).flatMap((path) => ["--chunk", join(distDir, normalize(path))]);
   const started = performance.now();
-  const run = spawnSync(ssrBin, [join(distDir, `${stem}.qubb`), dataFile, ...manifest.resources], {
+  const run = spawnSync(ssrBin, [...chunkArgs, join(distDir, `${stem}.qubb`), dataFile, ...manifest.resources], {
     encoding: "utf8",
     maxBuffer: 256 * 1024 * 1024,
   });
@@ -34,7 +36,11 @@ export const renderSsr = (distDir, stem, ssrBin, dataFile = join(distDir, "data.
     .split("\n")
     .filter((line) => line.startsWith("link: "))
     .map((line) => line.slice("link: ".length));
-  return { html: run.stdout, links, ms };
+  const chunks = run.stderr
+    .split("\n")
+    .filter((line) => line.startsWith("chunk: "))
+    .map((line) => Number(line.slice("chunk: ".length)));
+  return { html: run.stdout, links, chunks, ms };
 };
 
 // leaf store 펴진 데이터를 만든다(quble-ssr --flat-data). <script type="application/json"> 안에 넣으므로 `<`를
@@ -70,7 +76,8 @@ export const inlineResource = (distDir, asset, path) => {
 export const renderPage = ({ distDir, stem, ssrBin, assetsUrl, mode, showStatus }) => {
   // 자산을 가리키는 주소. assetsUrl이 없으면 이 페이지 기준 상대 경로, 있으면 그 주소 아래.
   const asset = (path) => (assetsUrl ? `${assetsUrl.replace(/\/+$/, "")}/${path}` : `./${path}`);
-  const { html, links, ms } = mode === "csr" ? { html: "", links: [], ms: 0 } : renderSsr(distDir, stem, ssrBin);
+  const { html, links, chunks, ms } =
+    mode === "csr" ? { html: "", links: [], chunks: [], ms: 0 } : renderSsr(distDir, stem, ssrBin);
   const globalStyles = ["reset.css", "global.css"]
     .map((name) => `  <style>${inlineCss(readFileSync(join(distDir, name), "utf8"))}</style>`)
     .join("\n");
@@ -80,6 +87,9 @@ export const renderPage = ({ distDir, stem, ssrBin, assetsUrl, mode, showStatus 
   const runtimeFile = mode === "csr" ? "quble-runtime.js" : "quble-resume.js";
   const manifestFile = `${stem}.manifest.json`;
   const manifest = JSON.parse(readFileSync(join(distDir, manifestFile), "utf8"));
+  // SSR이 그린 lazy 컴포넌트의 청크. resume 전에 받아 설치해야 하므로 qubb처럼 미리 받기 시작한다(nojs는 resume이
+  // 없어 받지 않는다).
+  const ssrChunkNumbers = mode === "nojs" ? [] : chunks;
   const manifestTags =
     mode === "nojs"
       ? ""
@@ -87,6 +97,10 @@ export const renderPage = ({ distDir, stem, ssrBin, assetsUrl, mode, showStatus 
           `  ${manifestsTag({ [asset(manifestFile)]: manifest })}`,
           `  <link rel="modulepreload" href="${escapeHtml(asset(runtimeFile))}">`,
           `  <link rel="preload" href="${escapeHtml(asset(`${stem}.qubb`))}" as="fetch" crossorigin>`,
+          ...ssrChunkNumbers.map(
+            (chunk) =>
+              `  <link rel="preload" href="${escapeHtml(asset(manifest.chunks[chunk]))}" as="fetch" crossorigin>`,
+          ),
           ...(manifest.handlers ? [`  <link rel="modulepreload" href="${escapeHtml(asset(manifest.handlers))}">`] : []),
         ].join("\n");
   const flatData = mode === "resume" ? flatDataJson(distDir, stem, ssrBin) : null;
@@ -116,7 +130,7 @@ export const renderPage = ({ distDir, stem, ssrBin, assetsUrl, mode, showStatus 
       ? ""
       : `
   <script type="module">
-    import { loadHandlers, loadManifest, ${mode === "csr" ? "mount" : "resume"} } from "${asset(runtimeFile)}";
+    import { fetchChunkFrom, loadHandlers, loadManifest, ${mode === "csr" ? "mount" : "resume"} } from "${asset(runtimeFile)}";
     const app = document.getElementById("quble-app");
     const csr = ${mode === "csr"};
     const flatDataTag = document.getElementById("qb-flat-data");
@@ -127,13 +141,19 @@ export const renderPage = ({ distDir, stem, ssrBin, assetsUrl, mode, showStatus 
       fetch("${asset(`${stem}.qubb`)}").then((r) => r.arrayBuffer()).then((b) => new Uint8Array(b)),
       flatData ? undefined : fetch("${asset("data.json")}").then((r) => r.json()),
     ]);
-    const handlers = await loadHandlers(manifest, base);
+    const fetchChunk = fetchChunkFrom(manifest, base);
+    // SSR이 그린 lazy 컴포넌트의 청크를 받아 resume 전에 설치하게 넘긴다. head의 preload가 이미 받는 중이다.
+    const ssrChunkNumbers = ${JSON.stringify(ssrChunkNumbers)};
+    const [handlers, ssrChunks] = await Promise.all([
+      loadHandlers(manifest, base),
+      Promise.all(ssrChunkNumbers.map(async (chunk) => [chunk, await fetchChunk(chunk)])).then((entries) => new Map(entries)),
+    ]);
     const resources = manifest.resources.map((p) => new URL(p, base).href);
     const t0 = performance.now();
     try {
       window.__quble = csr
-        ? mount(bytes, app, { data, handlers, resources })
-        : resume(bytes, app, { flatData, data, handlers, resources });${statusDone}
+        ? mount(bytes, app, { data, handlers, resources, fetchChunk })
+        : resume(bytes, app, { flatData, data, handlers, resources, fetchChunk, ssrChunks });${statusDone}
     } catch (error) {${statusFail}
       console.error(error);
     }

@@ -22,6 +22,18 @@ test("use 대상은 소스에 적힌 이름을 키로 쓴다", () => {
   assert.equal(files["child.qubc"], "component Child { }");
 });
 
+test("use lazy와 이름이 여럿인 use도 따라간다", () => {
+  const disk = {
+    "/w/a.qubc": `use lazy Chart from "./chart.qubc"\nuse B, C from "./bc.qubc"\nuse lazy D, E from "./de.qubc"\ncomponent A { }`,
+    "/w/chart.qubc": "component Chart { }",
+    "/w/bc.qubc": "component B { }",
+    "/w/de.qubc": "component D { }",
+  };
+  const files = collectSources("/w/a.qubc", reader(disk));
+
+  assert.deepEqual(Object.keys(files).sort(), ["/w/a.qubc", "bc.qubc", "chart.qubc", "de.qubc"]);
+});
+
 // use는 그 파일 기준 상대경로다 - 엔트리 기준으로 풀면 하위 디렉터리에서 어긋난다.
 test("중첩된 use를 그 파일 기준으로 푼다", () => {
   const disk = {

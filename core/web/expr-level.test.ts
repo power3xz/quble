@@ -40,6 +40,7 @@ const ternaryLevels = (): Uint8Array =>
     0, // #1 Scalar
     ...[1, 0], // 컴포넌트 1개
     ...[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], // 이름, props 타입 #0, code_off, code_len
+    ...[0xff, 0xff, 0, 0], // 코드는 메인, lazy 청크 0개
     ...[0, 0, 0, 0], // 이벤트 0개, 컨텍스트 0개
     5, // exprs: 식 5개
     0, // #0 삼항

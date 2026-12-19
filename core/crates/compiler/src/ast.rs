@@ -40,6 +40,8 @@ pub struct Ident {
 pub struct Use {
     pub names: Vec<Ident>,
     pub path: Ident,
+    /// `use lazy A from "..."` - 가져온 컴포넌트를 렌더링할 때 코드를 받는다(BYTECODE.md #4.1).
+    pub lazy: bool,
     /// `use`부터 경로 끝까지.
     pub range: NodeRange,
 }

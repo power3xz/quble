@@ -107,9 +107,10 @@ fn load_one(path: &Path, loaded: &mut Loaded) -> std::io::Result<()> {
         .and_then(|s| s.to_str())
         .unwrap_or("out")
         .to_string();
-    // compile_file이 엔트리를 읽고 use는 importer 기준 상대경로로 해소한다.
+    // compile_file이 엔트리를 읽고 use는 importer 기준 상대경로로 해소한다. 청크는 서빙하지 않으므로 use lazy가
+    // 있어도 나누지 않는다.
     let src_path = path.to_str().unwrap();
-    let output = compiler::compile_file(src_path)
+    let output = compiler::compile_file_unsplit(src_path)
         .map_err(|e| std::io::Error::other(quble::compile_error_text(src_path, &e)))?;
 
     let mut res_paths = Vec::with_capacity(output.resources.len());

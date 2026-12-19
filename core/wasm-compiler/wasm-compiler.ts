@@ -22,14 +22,20 @@ type TWasmExports = {
   qb_out_len: () => number;
   qb_res_ptr: () => number;
   qb_res_len: () => number;
+  qb_chunk_count: () => number;
+  qb_chunk_ptr: (chunk: number) => number;
+  qb_chunk_len: (chunk: number) => number;
 };
 
 /** 경로 -> 소스. `.qubc`와 `.css` 모두 담는다(css도 loader를 타므로 등록돼 있어야 한다). */
 export type TSourceFiles = Record<string, string>;
 
-/** 성공이면 바이트코드와 리소스 경로(resId 순), 실패면 진단 텍스트. */
+/**
+ * 성공이면 바이트코드와 리소스 경로(resId 순), use lazy가 나눈 청크 파일(청크 번호 순, 없으면 빈 배열),
+ * 실패면 진단 텍스트.
+ */
 export type TCompileResult =
-  | { ok: true; bytecode: Uint8Array; resources: string[] }
+  | { ok: true; bytecode: Uint8Array; resources: string[]; chunks: Uint8Array[] }
   | { ok: false; diagnostic: string };
 
 /** 성공이면 d.ts 텍스트, 실패면 진단 텍스트. */
@@ -114,10 +120,17 @@ export const makeCompiler = (instance: WebAssembly.Instance) => {
     }
     // 리소스 목록은 개행으로 이은 경로들(resId 순). 비면 리소스 없음.
     const resText = decoder.decode(readSlot(wasm.qb_res_ptr, wasm.qb_res_len));
+    const chunks = Array.from({ length: wasm.qb_chunk_count() }, (_, chunk) =>
+      readSlot(
+        () => wasm.qb_chunk_ptr(chunk),
+        () => wasm.qb_chunk_len(chunk),
+      ),
+    );
     return {
       ok: true,
       bytecode: out,
       resources: resText === "" ? [] : resText.split("\n"),
+      chunks,
     };
   };
 

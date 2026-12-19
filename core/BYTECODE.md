@@ -161,8 +161,12 @@ SVG 요소는 이 테이블에 없다 - 네임스페이스가 달라 아래 SVG 
                                          //   Object. 진입점은 defs[0].props_type_ref로 rootValue를
                                          //   store에 풀필하고, 핸들러 props 접근은 발화 comp의 이걸
                                          //   argumentSourcePairs(런타임 슬롯 출처)와 결합해 해소한다
-                 code_off   : u32        // 코드 영역 내 구획
+                 code_off   : u32        // 코드 영역 내 구획. code_chunk가 청크면 그 청크의 코드 안에서의 구획
                  code_len   : u32
+                 code_chunk : u16        // 코드가 있는 곳. 0xFFFF면 이 파일의 코드 영역, 아니면 청크 번호(#4.1)
+                 lazy_chunk_count : u16
+                 lazy_chunks: lazy_chunk_count x u16   // 이 def를 그리기 전에 받을 청크 번호. 코드가 청크에
+                                                       //   있는 lazy def에서만 비어 있지 않다(#4.1)
                  event_count: u16        // 이 컴포넌트가 선언한 이벤트 수
                  events     : event_count x (
                    name_const_index : u16  // 이벤트명("CLICK") - 상수풀. 핸들러 키 매칭용
@@ -257,6 +261,79 @@ SVG 요소는 이 테이블에 없다 - 네임스페이스가 달라 아래 SVG 
 - **컴포넌트명은 상수풀에 둔다**(`name_const_index`로 참조).
 - **컴포넌트 ID = 테이블 배열 인덱스.** `RENDER`/합성은 이 ID로 정의를 직접 인덱싱한다.
 - 진입점(엔트리포인트) 정보는 파일에 없다 - `RENDER comp_id` 호출이 지정.
+
+## 4.1 청크 - `use lazy`
+
+`use lazy`(SYNTAX.md #1)로 가져온 컴포넌트의 코드는 메인 qubb에서 빠져 청크 파일로 간다. 청크는 **코드
+바이트만** 담는다. 상수풀, 타입 테이블, 컴포넌트 테이블(이벤트, 컨텍스트, 식 포함)은 메인 qubb 하나에 프로그램
+전체 것이 그대로 있다. 그래서 def ID, 상수풀 인덱스, 타입 참조, 식 번호가 청크를 나눠도 바뀌지 않는다. 새
+opcode는 없다 - `RENDER`는 그대로 def ID로 정의를 가리킨다.
+
+```
+[ 청크 파일 ]
+  magic      : "QBC\0"   (4 bytes)
+  version    : u16        (= 메인 qubb의 version)
+  code_len   : u32
+  code       : [u8; code_len]   // 이 청크에 든 def들의 코드. def를 나누는 정보는 메인의 컴포넌트 테이블에 있다
+```
+
+**청크 나누기** (compiler/src/chunk.rs). 컴파일러는 `use`를 따라 프로그램 전체를 한 번에 컴파일하고, 출력만
+def 경계에서 나눈다.
+
+1. 루트(def 0)에서 lazy가 아닌 호출만 따라 도달하는 def는 메인이다.
+2. lazy 호출의 대상(lazy def)은 자기 자신을 원소로 삼아 다시 내려간다. 내려가며 도달하는 def마다 "자기에게
+   도달하는 lazy def의 집합"을 모은다. lazy def 안에서 다시 `use lazy`한 def는 바깥 lazy def와 별개의 lazy
+   def다.
+3. 메인이 아닌 def는 집합이 같은 것끼리 청크 하나로 묶는다. 어느 쪽으로도 도달하지 않는 def(엔트리 파일의 다른
+   컴포넌트)는 메인에 남긴다.
+4. 청크 번호는 각 청크에 든 def 중 가장 작은 def ID 순이다. 같은 입력이면 같은 번호가 나온다.
+
+```
+Page(루트)
+ |- L1 (lazy) -> A, X
+ |- L2 (lazy) -> A, Y
+
+def      도달 집합    청크
+L1, X    {L1}         c1
+L2, Y    {L2}         c2
+A        {L1, L2}     c12 (공유)
+```
+
+lazy def의 `lazy_chunks`는 자기를 원소로 가진 집합의 청크 전부다. 위에서 L1은 c1과 c12, L2는 c2와 c12다. 그
+아래 def들은 lazy def가 받은 청크로 이미 코드가 있어 `lazy_chunks`가 비어 있다. 그래서 RENDER는 대상 def 하나만
+보고 판단한다.
+
+**파일 이름과 manifest.** CLI는 청크를 `res/<stem>.<내용해시>.chunk.qubb`로 내고, manifest의 `chunks` 배열(인덱스
+= 청크 번호)에 그 경로를 적는다. CSS의 resId와 `manifest.resources`와 같은 방식이다. qubb에 해시 파일 이름을
+넣지 않아 qubb가 청크 해시에 의존하지 않고, 청크의 바이트가 같으면 이름이 같아 브라우저 캐시를 그대로 쓴다.
+산출물을 하나로만 내는 도구(quble-serve, quble-bytecode)는 청크를 나누지 않고 모든 코드를 qubb에 둔다.
+
+**설치.** 청크의 코드를 모듈의 코드 영역 **뒤에 이어 붙이고**, `code_chunk`가 그 청크인 def의 `code_off`에 붙인
+자리를 더한 뒤 `code_chunk`를 메인으로 바꾼다. 앞의 코드는 움직이지 않아 이미 해석 중인 위치가 그대로 맞다.
+lazy def 하나의 `lazy_chunks`는 모두 도착한 뒤에 한 번에 설치한다 - 하나씩 설치하면 def의 코드는 있는데 그
+def가 부르는 공유 청크의 def는 아직 없는 때가 생긴다.
+
+**클라이언트 런타임 (CSR).**
+- RENDER의 대상 def가 메인에 있으면 지금과 같다. lazy def라도 청크를 설치한 뒤라면 동기로 그린다.
+- 대상 def의 코드가 청크에 있으면 그 자리에 `@if` 블록을 하나 열어 빈 가지를 보이고, 그 def의 `lazy_chunks`를
+  받는다. 다 도착하면 설치하고 다른 가지를 켜 그 def를 그린다. 그릴 때 그 시점의 store 값을 읽으므로 받는
+  동안 바뀐 값을 따로 처리하지 않는다.
+- 도착 전에 그 블록이 사라졌으면(부모 `@if` 가지가 꺼짐, `@for` 항목 제거) 그리지 않는다. 부모 가지가 숨겨져
+  있으면 다음에 붙을 때 그린다.
+- 같은 청크는 동시에 한 번만 받는다. 실패한 청크는 기억하지 않아 그 자리가 다시 그려질 때 다시 받고, 실패한
+  자리는 빈 채로 두고 `console.error`를 남긴다.
+- `@if`의 비활성 가지 안에 있는 lazy def는 가지가 켜질 때까지 RENDER되지 않으므로 받지도 않는다.
+
+**SSR / resume.**
+- SSR 렌더러(`quble-ssr --chunk <path>`)는 청크를 모두 설치하고 lazy def까지 그 자리에서 그린다. 그리면서
+  사용한 lazy def의 `lazy_chunks`를 모아 출력한다. 코드가 청크에 있는 def를 만나면 에러다.
+- `ssr-page.mjs`는 그 청크들을 페이지에 preload로 걸고, 클라이언트는 그 청크를 다 받아 설치한 뒤 resume한다.
+  resume 시점에는 SSR이 그린 lazy def의 코드가 다 있어 빈 자리용 블록을 만들지 않으므로 SSR과 블록 번호가
+  맞는다. resume 자체는 동기다.
+
+**범위 밖 (나중).** 핸들러 분할(lazy def의 핸들러도 메인 핸들러 번들에 있다), 상수풀/식/이벤트 테이블 분할(지금
+청크가 줄이는 것은 코드 바이트뿐이다), 빌드 사이 캐시 안정(다른 def가 바뀌어 상수풀 인덱스나 def ID가 밀리면
+고치지 않은 def의 바이트도 바뀐다), 작은 청크 합치기, 받는 동안 보일 fallback 문법.
 
 ---
 

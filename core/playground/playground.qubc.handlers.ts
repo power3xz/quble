@@ -678,7 +678,9 @@ const runPreview = async (at: number, ctx: TCtx) => {
   });
 
   try {
-    preview = decodeQubb(result.bytecode, resourceUrls)(0)(initialData, handlers);
+    // use lazy로 나뉜 청크는 컴파일 결과에 이미 있다. 런타임은 CLI 빌드처럼 그 자리를 그릴 때 받아 간다.
+    const fetchChunk = (chunk: number) => Promise.resolve(result.chunks[chunk]);
+    preview = decodeQubb(result.bytecode, resourceUrls, fetchChunk)(0)(initialData, handlers);
     document.getElementById("preview")?.replaceChildren(...preview.nodes);
     set(store.preview, at);
     set(store.previewSelected, true);

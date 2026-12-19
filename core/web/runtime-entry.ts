@@ -3,12 +3,12 @@
 
 import type { TQubleBytecode } from "./decode.ts";
 import { loadHandlers } from "./load-handlers.ts";
-import { loadManifest } from "./load-manifest.ts";
-import { compile, type THandlers } from "./runtime.ts";
+import { fetchChunkFrom, loadManifest } from "./load-manifest.ts";
+import { compile, type TFetchChunk, type THandlers } from "./runtime.ts";
 
 export type { TQubleBytecode } from "./decode.ts";
 export { loadHandlers } from "./load-handlers.ts";
-export { loadManifest } from "./load-manifest.ts";
+export { fetchChunkFrom, loadManifest } from "./load-manifest.ts";
 // 이 번들이 런타임을 통째로 담으므로 compile도 함께 내보낸다 - 바이트코드를 이미 손에 든 쪽은
 // mount의 fetch 단계 없이 이것만 있으면 된다.
 export { compile, type THandlers } from "./runtime.ts";
@@ -17,6 +17,7 @@ type TMountOptions = {
   data: unknown;
   handlers?: THandlers;
   resources?: string[];
+  fetchChunk?: TFetchChunk;
 };
 
 /**
@@ -25,15 +26,16 @@ type TMountOptions = {
  * 펴 심고(plant) container의 기존 자식을 인스턴스 노드로 바꾼다.
  * @param bytes      qubb 바이트
  * @param container  마운트 대상 DOM 요소
- * @param options    data 루트 props 초기값 객체, handlers 핸들러 맵(없으면 {}), resources LOAD_RES가 <link>로 삽입할 절대 URL(없으면 로드 생략)
+ * @param options    data 루트 props 초기값 객체, handlers 핸들러 맵(없으면 {}), resources LOAD_RES가 <link>로 삽입할 절대 URL(없으면 로드 생략),
+ *                   fetchChunk 청크 번호 -> 청크 파일 바이트(use lazy 자리를 그릴 때 부른다)
  * @returns          인스턴스({ nodes, store, destroy, ... }) - store로 반응성을 건다.
  */
 export const mount = (
   bytes: TQubleBytecode,
   container: Element,
-  { data, handlers = {}, resources = [] }: TMountOptions,
+  { data, handlers = {}, resources = [], fetchChunk }: TMountOptions,
 ) => {
-  const inst = compile(bytes, resources)(0)(data, handlers);
+  const inst = compile(bytes, resources, fetchChunk)(0)(data, handlers);
   container.replaceChildren(...inst.nodes);
   return inst;
 };
@@ -58,5 +60,7 @@ export const mountFromUrl = async (qubbUrl: string, rootEl: Element, data: unkno
 
   // 리소스 경로(res/...)를 qubb origin 기준 절대 URL로. LOAD_RES가 <link>로 삽입한다.
   const resources = manifest.resources.map((path) => new URL(path, base).href);
-  return mount(new Uint8Array(bytesBuf), rootEl, { data, handlers, resources });
+  // lazy 자리를 그릴 때 manifest의 청크를 같은 기준의 URL로 받는다.
+  const fetchChunk = fetchChunkFrom(manifest, base);
+  return mount(new Uint8Array(bytesBuf), rootEl, { data, handlers, resources, fetchChunk });
 };

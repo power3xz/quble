@@ -8,9 +8,12 @@
 # 이벤트 핸들러도 짝 파일 <name>.qubc.handlers.ts를 같은 폴더에 두면 build-preview.mjs가 자동으로 찾아
 # esbuild로 번들/주입한다(예: components/forlist.qubc <-> components/forlist.qubc.handlers.ts).
 # 없으면 렌더만 되고 클릭은 이벤트 발화까지만 - set/removeAt 같은 상태 변경은 핸들러가 있어야 한다.
-# 서빙되는 건 core/dist/preview 하나뿐 - build-preview.mjs가 여기에 <name>.qubb, data.json, index.html을 낸다.
+# 서빙되는 건 core/dist/preview(--port를 주면 preview-<port>) 하나뿐 - build-preview.mjs가 여기에 <name>.qubb, data.json, index.html을 낸다.
 #
-# 사용: ./quble-preview.sh <component.qubc> [--data <data.json>]
+# --port를 주면 그 포트로 띄우고 산출물을 core/dist/preview-<port>에 낸다. 다른 포트의 프리뷰와 산출물을 나눠
+# 둘 이상을 동시에 띄울 수 있다.
+#
+# 사용: ./quble-preview.sh <component.qubc> [--data <data.json>] [--port <n>]
 #   예: ./quble-preview.sh components/forstress.qubc --data components/forstress.data.json
 set -euo pipefail
 
@@ -21,19 +24,22 @@ BUILD="$CORE/build"
 DIST="$CORE/dist/preview"
 
 if [ $# -lt 1 ]; then
-  echo "usage: ./quble-preview.sh <component.qubc> [--data <data.json>]" >&2
+  echo "usage: ./quble-preview.sh <component.qubc> [--data <data.json>] [--port <n>]" >&2
   exit 1
 fi
 
 # build-preview.mjs는 core/ cwd에서 돌아 산출물을 core/dist/preview에 낸다 - 인자 경로를 절대경로로 바꿔
-# cwd와 무관하게 해소되게 한다(entry, --data 파일 모두).
+# cwd와 무관하게 해소되게 한다(entry, --data 파일 모두). --port와 그 값은 이 스크립트가 읽고 넘기지 않는다.
 BUILD_ARGS=()
-for arg in "$@"; do
-  case "$arg" in
-    --*) BUILD_ARGS+=("$arg") ;;
-    *)   BUILD_ARGS+=("$(cd "$(dirname "$arg")" && pwd)/$(basename "$arg")") ;;
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --port) PORT="$2"; DIST="$CORE/dist/preview-$2"; shift 2; continue ;;
+    --*) BUILD_ARGS+=("$1") ;;
+    *)   BUILD_ARGS+=("$(cd "$(dirname "$1")" && pwd)/$(basename "$1")") ;;
   esac
+  shift
 done
+BUILD_ARGS+=("--out-dir" "$DIST")
 
 echo "[preview] 1/4 quble 바이너리 빌드"
 cargo build --manifest-path "$CORE/Cargo.toml" --bin quble -q

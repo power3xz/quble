@@ -1,0 +1,14 @@
+// lazy_page가 lazy로 쓰는 카드. LazyPanel과 LazyBadge를 공유한다.
+use "./lazy_card.css"
+use LazyBadge from "./lazy_badge.fixture.qubc"
+
+component LazyCard {
+  props { title: string }
+  events { HIT({ title }) }
+  template {
+    section(class="card" @click:HIT) {
+      ${title}
+      LazyBadge(label="card" /)
+    }
+  }
+}

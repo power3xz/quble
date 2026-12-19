@@ -1,0 +1,15 @@
+/* lazy_panel 픽스처의 패널. LazyPanel 청크가 도착해 그릴 때 로드된다. */
+.panel {
+  padding: 8px 12px;
+  border: 1px solid #4a7bd0;
+  border-radius: 6px;
+  background: #e8f0fe;
+}
+
+.panel::before {
+  content: "LazyPanel";
+  display: block;
+  margin-bottom: 4px;
+  font-size: 11px;
+  color: #666;
+}

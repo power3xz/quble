@@ -66,6 +66,9 @@ export type TBlock = {
   // 한 번이라도 DOM에 붙었나. 처음 붙을 때는 build가 방금 현재 값으로 노드를 채웠으므로 놓친 값을
   // 따라잡지 않는다(restoreBranchSubs).
   everAttached: boolean;
+  // 가지 블록만 사용한다. 지금 DOM에 붙어 있나. attachBranch가 켜고 detachBlock이 끈다. lazy 컴포넌트 자리가 청크
+  // 도착 때 바로 그릴지 정하는 데 쓴다(vm.ts openLazyRender).
+  attached: boolean;
   lazyBuild: (() => void) | null;
   // @if와 @for 블록만 사용한다. 자식 가지를 이 주석 노드 뒤에 붙인다. 가지 블록은 null이다.
   anchor: Comment | null;
@@ -108,6 +111,7 @@ const appendBlock = (
     scopeUids: null,
     built: false,
     everAttached: false,
+    attached: false,
     lazyBuild: null, // runtime.ts가 비활성 가지에 심는다. 첫 활성화 때 1회 호출.
     anchor,
     shownIndex: -1,
@@ -191,6 +195,7 @@ export const detachBlock = (store: Store, graph: TBlockGraph, blockPool: Pool<TB
       node.remove();
     }
     teardownBranchSubs(store, block);
+    block.attached = false;
   }
   const children = graph.outgoingOf(blockNode, EDGE_OWN);
   if (children !== undefined) {
@@ -213,6 +218,13 @@ const attachBranch = (
   branchBlockNode: number,
 ): ChildNode => {
   const branch = blockPool.entries[branchBlockNode];
+  // lazy 컴포넌트 자리는 부모가 떼어진 동안 청크가 도착하면 then 가지를 만들지 않고 shownIndex만 바꿔 둔다
+  // (vm.ts openLazyRender). 다시 붙는 지금 만든다. @for 회차 가지는 lazyBuild 없이 바로 만들어져 built를 안 켠다.
+  if (!branch.built && branch.lazyBuild !== null) {
+    (branch.lazyBuild as () => void)();
+    branch.built = true;
+  }
+  branch.attached = true;
   // resume이 낸 노드는 SSR이 이미 앵커 뒤에 놓았다. 다시 삽입하면 DOM에서 떼었다 붙이는 비용만 든다.
   if (branch.nodes.length === 0 || after.nextSibling !== branch.nodes[0]) {
     after.after(...branch.nodes);

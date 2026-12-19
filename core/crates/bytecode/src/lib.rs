@@ -14,7 +14,7 @@ pub use module::{
 };
 pub use opcode::{ExprOp, Op};
 pub use pool::{Const, ConstPool};
-pub use serialize::{decode, encode, DecodeError};
+pub use serialize::{decode, decode_chunk, encode, encode_chunk, DecodeError};
 
 #[cfg(test)]
 mod tests {
@@ -58,6 +58,8 @@ mod tests {
             props_type_ref: 0,
             code_off: 0,
             code_len: code.len() as u32,
+            code_chunk: None,
+            lazy_chunks: vec![],
             events: vec![],
             contexts: vec![],
             exprs: vec![],
@@ -157,6 +159,8 @@ mod tests {
             props_type_ref: 0,
             code_off: 0,
             code_len: 0,
+            code_chunk: None,
+            lazy_chunks: vec![],
             events: vec![],
             contexts: vec![],
             exprs,
@@ -273,6 +277,8 @@ mod tests {
             props_type_ref: 0,
             code_off: 0,
             code_len: 0,
+            code_chunk: None,
+            lazy_chunks: vec![],
             events: vec![EventDef {
                 name_const_index: 0,
                 fields: vec![
@@ -414,5 +420,58 @@ mod tests {
             Some(&Const::Str("Hello".into()))
         );
         assert!(m.def(1).is_none());
+    }
+
+    /// 코드 위치만 다른 빈 def.
+    fn located_def(code_chunk: Option<u16>, code_off: u32, code_len: u32, lazy_chunks: Vec<u16>) -> CompDef {
+        CompDef {
+            name_const_index: 0,
+            props_type_ref: 0,
+            code_off,
+            code_len,
+            code_chunk,
+            lazy_chunks,
+            events: vec![],
+            contexts: vec![],
+            exprs: vec![],
+        }
+    }
+
+    /// 메인 def, 청크에 든 lazy def, 청크에 든 하위 def의 코드 위치가 왕복하는지.
+    #[test]
+    fn roundtrip_code_location() {
+        let defs = vec![
+            located_def(None, 0, 1, vec![]),
+            located_def(Some(0), 0, 2, vec![0, 1]),
+            located_def(Some(1), 0, 3, vec![]),
+        ];
+        let m = Module::new(ConstPool::new(), vec![], defs, vec![0]);
+        assert_eq!(decode(&encode(&m)).unwrap(), m);
+    }
+
+    /// 청크 파일이 코드를 그대로 돌려주고, 메인 qubb를 청크로 읽으면 거부한다.
+    #[test]
+    fn roundtrip_chunk() {
+        let code = [Op::Halt as u8, 7, 8];
+        assert_eq!(decode_chunk(&encode_chunk(&code)), Ok(&code[..]));
+        assert_eq!(decode_chunk(&encode(&hello_module())), Err(DecodeError::BadMagic));
+    }
+
+    /// 청크를 넣으면 그 청크의 def만 이어 붙인 자리를 가리키고, 다른 def는 그대로다.
+    #[test]
+    fn install_chunk_moves_its_defs_into_main_code() {
+        let defs = vec![
+            located_def(None, 0, 3, vec![]),
+            located_def(Some(0), 0, 2, vec![0, 1]),
+            located_def(Some(0), 2, 1, vec![]),
+            located_def(Some(1), 0, 1, vec![]),
+        ];
+        let mut m = Module::new(ConstPool::new(), vec![], defs, vec![1, 2, 3]);
+        m.install_chunk(0, &[9, 8, 7]);
+        assert_eq!(m.code, [1, 2, 3, 9, 8, 7]);
+        assert_eq!(m.defs[0], located_def(None, 0, 3, vec![]));
+        assert_eq!(m.defs[1], located_def(None, 3, 2, vec![0, 1]));
+        assert_eq!(m.defs[2], located_def(None, 5, 1, vec![]));
+        assert_eq!(m.defs[3], located_def(Some(1), 0, 1, vec![]));
     }
 }

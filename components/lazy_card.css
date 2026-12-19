@@ -1,0 +1,16 @@
+/* lazy_card 픽스처의 카드. 동적 로드 테스트가 이 CSS가 청크 도착 뒤에야 로드되는지 본다. */
+.card {
+  padding: 8px 12px;
+  border: 1px solid #2a8a6a;
+  border-radius: 6px;
+  background: #e6f6f0;
+  cursor: pointer;
+}
+
+.card::before {
+  content: "LazyCard";
+  display: block;
+  margin-bottom: 4px;
+  font-size: 11px;
+  color: #666;
+}

@@ -404,6 +404,12 @@ export class ResumeInterpreter {
           const childPrefix = pathPrefix ? `${pathPrefix}.${segment}` : segment;
           segment = null;
           const childDef = vm.module.defs[childCompId];
+          // SSR이 그린 lazy 컴포넌트의 청크는 resume 전에 설치돼 있어야 한다(resume.ts ssrChunks). 아니면 codeOff가
+          // 청크 안의 위치라 엉뚱한 코드를 해석한다.
+          if (childDef.codeChunk !== null) {
+            const name = vm.module.constpool[childDef.nameConstIndex];
+            throw new Error(`quble: SSR이 그린 lazy 컴포넌트 ${name}의 청크가 resume 전에 설치되지 않았습니다.`);
+          }
           walkStacks.scopeUidStack.push(vm.allocScopeUid(NO_PARENT_SCOPE_UID, startBranchBlockNode));
           const childTops = this.interpret(
             vm,

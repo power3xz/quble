@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { buildFixtureWithResmap } from "./test-helpers/build.ts";
+import { buildFixtureWithChunks } from "./test-helpers/build.ts";
 import { flatDataSsr, renderSsr } from "./test-helpers/ssr.ts";
 
 const HERE = dirname(fileURLToPath(import.meta.url)); // core/web
@@ -33,13 +33,24 @@ const buildSsg = (
   assetsUrl?: string,
   manifestExtra: Record<string, unknown> = {},
 ) => {
-  const { qubb, resmap } = buildFixtureWithResmap(name);
+  const { qubb, resmap, chunks } = buildFixtureWithChunks(name);
   const dist = mkdtempSync(join(tmpdir(), "quble-ssg-"));
   dirs.push(dist);
   writeFileSync(join(dist, `${name}.qubb`), qubb);
+  // 청크는 CLI처럼 res/ 아래에 두고 manifest의 chunks에 청크 번호 순으로 적는다.
+  const chunkPaths = chunks.map((_, chunk) => `res/${name}.${chunk}.chunk.qubb`);
+  mkdirSync(join(dist, "res"), { recursive: true });
+  chunks.forEach((chunk, i) => {
+    writeFileSync(join(dist, chunkPaths[i]), chunk);
+  });
   writeFileSync(
     join(dist, `${name}.manifest.json`),
-    JSON.stringify({ resources: resmap, props: [], ...manifestExtra }),
+    JSON.stringify({
+      resources: resmap,
+      ...(chunkPaths.length > 0 ? { chunks: chunkPaths } : {}),
+      props: [],
+      ...manifestExtra,
+    }),
   );
   writeFileSync(join(dist, "data.json"), JSON.stringify(data));
   writeFileSync(join(dist, "reset.css"), "");
@@ -142,6 +153,19 @@ test("런타임 번들을 핸들러보다 앞서 modulepreload한다", () => {
     `<link rel="modulepreload" href="${CDN}/quble-resume.js">`,
     `<link rel="modulepreload" href="${CDN}/res/styled_res.abc.handlers.js">`,
   ]);
+});
+
+test("SSR이 그린 lazy 컴포넌트의 청크만 preload하고, 스크립트가 그 청크를 받아 resume에 넘긴다", () => {
+  const data = { show: false, title: "t", count: 1, framed: false, hosted: false, rows: [] };
+  const { html } = buildSsg("lazy_page", data, "");
+  const used = renderSsr("lazy_page", [], data).chunks;
+  const chunkPreloads = html.match(/<link rel="preload" href="[^"]*\.chunk\.qubb"[^>]*>/g);
+  assert.deepEqual(
+    chunkPreloads,
+    used.map((chunk) => `<link rel="preload" href="./res/lazy_page.${chunk}.chunk.qubb" as="fetch" crossorigin>`),
+  );
+  assert.ok(html.includes(`const ssrChunkNumbers = ${JSON.stringify(used)};`), "스크립트에 받을 청크 번호");
+  assert.ok(html.includes('<section class="card">'), "SSR HTML에 lazy 컴포넌트가 그려져 있다");
 });
 
 test("manifest 값의 <는 이스케이프해 script 태그가 일찍 닫히지 않는다", () => {

@@ -1,0 +1,6 @@
+// lazy_page가 바로(lazy 없이) 쓰는 틀. 슬롯 콘텐츠로 받은 lazy 컴포넌트(LazyInner)는 이 틀을 그릴 때 받는다.
+component LazySlotHost {
+  template {
+    div(class="host") { @slot() }
+  }
+}

@@ -1,0 +1,16 @@
+/* lazy_inner 픽스처. LazyInner 청크가 도착해 그릴 때 로드된다. */
+.inner {
+  margin: 6px 0 0;
+  padding: 8px 12px;
+  border: 1px dashed #d08a1a;
+  border-radius: 6px;
+  background: #fff4e0;
+}
+
+.inner::before {
+  content: "LazyInner";
+  display: block;
+  margin-bottom: 4px;
+  font-size: 11px;
+  color: #666;
+}

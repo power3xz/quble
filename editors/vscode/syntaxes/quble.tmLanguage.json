@@ -32,10 +32,11 @@
       ]
     },
     "use": {
-      "comment": "use X, Y from \"path\" - 다른 소스의 컴포넌트 import.",
-      "begin": "\\b(use)\\b",
+      "comment": "use X, Y from \"path\" - 다른 소스의 컴포넌트 import. use lazy의 lazy는 use 바로 뒤에서만 키워드다.",
+      "begin": "\\b(use)\\b(?:\\s+(lazy)\\b)?",
       "beginCaptures": {
-        "1": { "name": "keyword.control.use.quble" }
+        "1": { "name": "keyword.control.use.quble" },
+        "2": { "name": "keyword.control.use.quble" }
       },
       "end": "$",
       "patterns": [

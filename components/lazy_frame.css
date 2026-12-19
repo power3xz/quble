@@ -1,0 +1,15 @@
+/* lazy_frame 픽스처의 틀. LazyFrame 청크가 도착해 그릴 때 로드된다. */
+.frame {
+  padding: 8px 12px;
+  border: 1px solid #8a4ad0;
+  border-radius: 6px;
+  background: #f3e8fd;
+}
+
+.frame::before {
+  content: "LazyFrame";
+  display: block;
+  margin-bottom: 4px;
+  font-size: 11px;
+  color: #666;
+}

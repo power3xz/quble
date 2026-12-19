@@ -369,8 +369,10 @@ const scanQubc: TScanner = (text) => {
 
     if (IDENT_START.test(c)) {
       const ident = readIdent(text, i);
+      // `lazy`는 `use` 바로 뒤에서만 키워드고 다른 자리에서는 이름이다.
+      const isUseLazy = ident === "lazy" && lastText(tokens) === "use";
       // 값 자리 안에서 갈래가 없는 이름은 변수다(`${count}`, `class={x}`, `@if (n > 0)`).
-      const kind = qubcIdentClass(ident) ?? (valueDepth > 0 ? "variable" : undefined);
+      const kind = isUseLazy ? "keyword" : (qubcIdentClass(ident) ?? (valueDepth > 0 ? "variable" : undefined));
       tokens.push({ text: ident, cls: cls(kind) });
       i += ident.length;
       continue;
