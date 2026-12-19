@@ -9,9 +9,11 @@
 
 import assert from "node:assert/strict";
 import { before, test } from "node:test";
+import { decode } from "./decode.ts";
 import { compile, type THandlers } from "./runtime.ts";
 import { buildFixtureWithChunks } from "./test-helpers/build.ts";
 import { mount } from "./test-helpers/dom.ts";
+import { renderSsr } from "./test-helpers/ssr.ts";
 
 let fixture: { qubb: Uint8Array; resmap: string[]; chunks: Uint8Array[] };
 before(() => {
@@ -233,6 +235,29 @@ test("받기에 실패하면 빈 자리로 두고 console.error를 남기며, �
   const againHost = document.createElement("div");
   againHost.append(...again.nodes);
   assert.deepEqual(textsOf(againHost, ".card"), ["againcard"]);
+});
+
+test("SSR은 lazy 자리까지 그리고, 그린 lazy 컴포넌트가 받을 청크 번호를 낸다", () => {
+  const module = decode(fixture.qubb);
+  const lazyChunksOf = (...names: string[]) =>
+    [
+      ...new Set(
+        module.defs
+          .filter((def) => names.includes(module.constpool[def.nameConstIndex] as string))
+          .flatMap((def) => def.lazyChunks),
+      ),
+    ].sort((a, b) => a - b);
+  const host = document.createElement("div");
+
+  const cardOnly = renderSsr("lazy_page", fixture.resmap, DATA);
+  host.innerHTML = cardOnly.html;
+  assert.deepEqual(textsOf(host, ".card .badge"), ["card"]);
+  assert.deepEqual(cardOnly.chunks, lazyChunksOf("LazyCard"), "꺼진 @if 안의 lazy 청크는 빠진다");
+
+  const shown = renderSsr("lazy_page", fixture.resmap, { ...DATA, show: true, count: 9 });
+  host.innerHTML = shown.html;
+  assert.deepEqual(textsOf(host, ".inner"), ["9"], "중첩 lazy까지 그린다");
+  assert.deepEqual(shown.chunks, lazyChunksOf("LazyCard", "LazyPanel", "LazyInner"));
 });
 
 test("도착한 뒤 그린 컴포넌트의 이벤트는 fullname으로 핸들러를 부르고, CSS는 그때 로드된다", async () => {
