@@ -11,7 +11,8 @@ fn main() -> ExitCode {
         return ExitCode::FAILURE;
     };
 
-    let output = match compiler::compile_file(&path) {
+    // 모든 def의 코드가 이 qubb 하나에 있어야 하므로 use lazy가 있어도 청크를 나누지 않는다.
+    let output = match compiler::compile_file_unsplit(&path) {
         Ok(output) => output,
         Err(e) => {
             eprintln!("{}", quble::compile_error_text(&path, &e));

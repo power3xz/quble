@@ -191,10 +191,42 @@ fn relative_to<'a>(dir: &str, path: &'a str) -> Option<&'a str> {
 /// 파일 경로로 컴파일. 엔트리 파일을 읽고, use는 importer 파일 기준 상대경로를
 /// 정규화한 절대경로로 해소한다(파일시스템 loader).
 pub fn compile_file(path: &str) -> Result<CompileOutput, CompileError> {
+    let (entry, src) = read_entry(path)?;
+    compile_src(&entry, &src, &fs_loader)
+}
+
+/// compile_file과 같되 use lazy가 있어도 청크를 나누지 않는다 - 모든 def의 코드가 qubb에 든다. 산출물을 하나로만
+/// 내는 도구(quble-serve, quble-bytecode)가 쓴다.
+pub fn compile_file_unsplit(path: &str) -> Result<CompileOutput, CompileError> {
+    let (entry, src) = read_entry(path)?;
+    compile_src_unsplit(&entry, &src, &fs_loader)
+}
+
+/// compile_src와 같되 lazy 표시를 지워 청크를 나누지 않는다.
+fn compile_src_unsplit(
+    entry_path: &str,
+    src: &str,
+    loader: &impl SourceLoader,
+) -> Result<CompileOutput, CompileError> {
+    let mut comps = flatten::flatten(entry_path, src, loader).map_err(CompileError::Flatten)?;
+    for comp in &mut comps {
+        comp.lazy_names.clear();
+    }
+    let (bytecode, resources, chunks) =
+        codegen::generate(&comps).map_err(CompileError::Codegen)?;
+    Ok(CompileOutput {
+        bytecode,
+        resources,
+        chunks,
+    })
+}
+
+/// 엔트리 파일을 정규화한 절대경로와 소스로 읽는다.
+fn read_entry(path: &str) -> Result<(String, String), CompileError> {
     let not_found = || CompileError::EntryNotFound(path.to_string());
     let entry = std::fs::canonicalize(path).map_err(|_| not_found())?;
     let src = std::fs::read_to_string(&entry).map_err(|_| not_found())?;
-    compile_src(&entry.to_string_lossy(), &src, &fs_loader)
+    Ok((entry.to_string_lossy().into_owned(), src))
 }
 
 /// 파일시스템 loader: base 파일의 디렉터리 기준으로 target을 풀어 정규화한 절대경로와 소스를 반환.
@@ -5900,6 +5932,34 @@ component B { props { a: A } template { div( /) } }"#;
         ];
         for src in cases {
             assert_eq!(error_message(src), rejected, "{src}");
+        }
+    }
+
+    /// unsplit은 use lazy가 있어도 청크를 내지 않고 모든 def의 코드를 qubb에 둔다.
+    #[test]
+    fn unsplit_keeps_lazy_defs_in_main() {
+        let files = [(
+            "lazy.qubc",
+            r#"component Lazy { template { p() { "lazy" } } }"#,
+        )];
+        let loader = |_base: &str, target: &str| {
+            files
+                .iter()
+                .find(|(path, _)| target.ends_with(path))
+                .map(|(path, src)| (path.to_string(), src.to_string()))
+        };
+        let page = r#"
+            use lazy Lazy from "./lazy.qubc"
+            component Page { template { div() { Lazy( /) } } }
+        "#;
+        assert_eq!(compile_src("page", page, &loader).unwrap().chunks.len(), 1, "나누면 청크 하나");
+
+        let out = compile_src_unsplit("page", page, &loader).unwrap();
+        assert!(out.chunks.is_empty());
+        let module = bytecode::decode(&out.bytecode).unwrap();
+        for def in (0..).map_while(|id| module.def(id)) {
+            assert_eq!(def.code_chunk, None);
+            assert!(def.lazy_chunks.is_empty());
         }
     }
 
