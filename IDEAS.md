@@ -118,6 +118,12 @@ interpret(chunk.code, paths, ...) }` (3) 활성화 트리거를 건다. activate
 바이트코드 포맷 변경이라 크다 - 런타임 트리셰이킹(기능 청크 분할)과 같은 "필요할 때만 로드"
 계열이니 함께 검토.
 
+### lazy 청크의 resume 대기 줄이기
+
+SSR이 그린 lazy 컴포넌트가 있으면 resume이 그 청크를 받을 때까지 기다린다. 줄이는 길 둘:
+사용한 청크를 HTML에 싣기(요청 0, 대신 HTML이 커지고 캐시 못 씀), lazy 부분만 청크 도착 뒤
+따로 resume하기(지연 hydration, resume이 그 부분의 SSR 노드와 블록 번호를 건너뛰어야 한다).
+
 ### 라우트 전환 시 singleton 컴포넌트 보존 (outlet 대체)
 
 페이지를 라우트마다 통째로 쓰면 Header/Footer처럼 공통인 부분도 라우트가 바뀔 때 다시 만들어진다.
