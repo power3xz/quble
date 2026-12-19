@@ -242,3 +242,22 @@
 
   두 재현 모두 `ok`를 한 번 더 뒤집으면 맞는 값이 된다. `ok`가 true인 채로 `cursor`만 범위 밖으로 갔다 돌아오는 경우는
   돌아온다. `&&`가 식 하나로 나가던 때(오른쪽을 삼항으로 내리기 전)는 재현 1의 2단계에서 화면이 true가 됐다.
+
+- **`@if` 안의 `@slot()`에 슬롯 콘텐츠가 들어가지 않는다** - 자식 컴포넌트가 `@if` 가지 안에서 `@slot()`을 쓰면,
+  조건이 처음부터 참이어도, 껐다 켜도 그 자리가 빈다. 재현:
+
+  ```
+  component P {
+    props { hosted: bool, count: number }
+    template { div() { Host(open={hosted}) { span(class="c") { ${count} } } } }
+  }
+  component Host {
+    props { open: bool }
+    template { div(class="host") { @if (open) { @slot() } } }
+  }
+  ```
+
+  `{ hosted: true, count: 3 }`로 그리면 `<div class="host">` 안에 블록 앵커만 있고 span이 없다. `core/web/vm.ts`의
+  `openIfBlock`이 가지를 해석할 때(`buildThen`, `buildElse`) `interpret`에 슬롯 콘텐츠를 넘기지 않아, 가지 안의
+  `FILL_SLOT_PLACEHOLDER`가 빈 목록을 본다. `@for` 회차를 해석하는 `buildIteration`도 넘기지 않아 `@for` 안의
+  `@slot()`도 같을 것으로 보이나 재현하지 않았다.
