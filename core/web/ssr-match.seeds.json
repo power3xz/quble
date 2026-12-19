@@ -1,4 +1,8 @@
 {
+  "eager_page": [
+    { "show": false, "title": "hello", "count": 3, "framed": false, "hosted": false, "rows": ["a", "b"] },
+    { "show": true, "title": "hello", "count": 3, "framed": true, "hosted": true, "rows": [] }
+  ],
   "for_nested_scope": [{ "n": 2, "m": 3 }],
   "class_list": [
     {
