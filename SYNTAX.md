@@ -11,6 +11,7 @@ DESIGN.md에 흩어진 문법을 한곳에 정리한다. 이 문서는 **표층 
 
 ```
 use Button from "./Button"          // 다른 컴포넌트 import (여러 개: use A, B from "...")
+use lazy Chart from "./Chart"       // 렌더링할 때 코드를 받는 컴포넌트 import
 use "./Card.module.css"             // 에셋 - 이름 없이 경로만
 
 component IDENT {
@@ -23,6 +24,16 @@ component IDENT {
 ```
 
 한 파일에 `use ...`들과 컴포넌트 선언(들). 블록 순서는 위 관례를 따른다.
+
+`use lazy`로 가져온 컴포넌트는 그 파일의 모든 사용 자리에서 동적 로드된다 - 코드가 별도 청크로 빠지고
+클라이언트가 그 자리를 처음 그릴 때 받는다. 사용 자리마다 고르지 않는다.
+
+- `lazy`는 `use` 바로 뒤에서만 키워드다. 다른 자리(`props { lazy: string }`)에서는 이름이다.
+- 컴포넌트 import에만 붙는다. 에셋(`use lazy "./x.css"`)에 붙이면 컴파일 에러다.
+- 같은 컴포넌트를 다른 곳에서 일반 `use`로도 가져와 lazy를 거치지 않고 그리면 메인에 들어가고, lazy 표시는
+  효과가 없다.
+
+청크를 나누는 규칙과 런타임 동작은 core/BYTECODE.md #4.1.
 
 ### 1.1 주석
 
