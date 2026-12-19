@@ -38,6 +38,23 @@ test("wasm을 인스턴스화해 컴파일한다", () => {
   assert.deepEqual(result.resources, []);
 });
 
+test("use lazy가 있으면 청크 파일을 청크 번호 순으로 낸다", () => {
+  const files = {
+    [ENTRY]: `use lazy Lazy from "./lazy.qubc"
+component A { template { div() { Lazy( /) } } }`,
+    "lazy.qubc": `component Lazy { template { p() { "lazy" } } }`,
+  };
+  const result = compiler.compile(files, ENTRY);
+  assert.equal(result.ok, true);
+  if (!result.ok) {
+    return;
+  }
+  assert.equal(result.chunks.length, 1);
+  assert.deepEqual([...result.chunks[0].slice(0, 4)], [...new TextEncoder().encode("QBC\0")]);
+  const simple = compiler.compile(SIMPLE, ENTRY);
+  assert.deepEqual(simple.ok && simple.chunks, [], "lazy 없으면 빈 목록");
+});
+
 test("합성 트리를 걸어 핸들러 fullname을 낸다", () => {
   assert.deepEqual(compiler.handlerNames(SIMPLE, ENTRY), ["GO"]);
 });

@@ -8,6 +8,8 @@
 //!      실패면 진단 텍스트(UTF-8). 다음 `qb_compile`까지 유효하다.
 //!   5. 성공이면 `qb_res_ptr()`/`qb_res_len()`으로 리소스 경로 목록(개행 구분, resId 순)을
 //!      읽는다. JS가 그 순서대로 Blob URL을 만들어 런타임 `compile(bytes, resources)`에 넘긴다.
+//!   6. 성공이면 `qb_chunk_count()`와 `qb_chunk_ptr(i)`/`qb_chunk_len(i)`로 use lazy가 나눈 청크 파일을
+//!      청크 번호 순으로 읽는다. JS가 런타임 `compile`의 fetchChunk로 돌려준다.
 //!
 //! `qb_handler_names(entry)`(개행으로 이은 fullname), `qb_handlers_dts(entry)`(핸들러 타입
 //! .d.ts 텍스트), `qb_diagnose(entry)`(진단 JSON)도 2번까지는 같은 순서를 쓰고 결과를 out
@@ -32,6 +34,9 @@ struct State {
     /// 런타임 `compile(bytes, resources)`의 resources는 resId -> URL 배열이라, JS가 이 순서대로
     /// 각 경로의 내용을 Blob URL로 만들어 넘긴다. 경로에 개행은 안 들어간다.
     res: Vec<u8>,
+    /// 마지막 성공 컴파일의 청크 파일들(청크 번호 순). use lazy가 없거나 실패면 빈다. JS가 런타임
+    /// `compile(bytes, resources, fetchChunk)`의 fetchChunk로 돌려준다.
+    chunks: Vec<Box<[u8]>>,
 }
 
 thread_local! {
@@ -39,6 +44,7 @@ thread_local! {
         files: Vec::new(),
         out: Vec::new(),
         res: Vec::new(),
+        chunks: Vec::new(),
     }) };
 }
 
@@ -120,6 +126,7 @@ pub unsafe extern "C" fn qb_compile(entry_ptr: *const u8, entry_len: usize) -> u
                 let mut state = s.borrow_mut();
                 state.out = format!("no such file: {entry}").into_bytes();
                 state.res.clear();
+                state.chunks.clear();
                 return 1;
             }
         };
@@ -132,16 +139,18 @@ pub unsafe extern "C" fn qb_compile(entry_ptr: *const u8, entry_len: usize) -> u
                 .find(|(p, _)| p == name)
                 .map(|(p, src)| (p.clone(), src.clone()))
         };
-        let (out, res, status) = match compiler::compile_src(&entry, &entry_src, &loader) {
+        let (out, res, chunks, status) = match compiler::compile_src(&entry, &entry_src, &loader) {
             Ok(output) => (
                 output.bytecode.into_vec(),
                 output.resources.join("\n").into_bytes(),
+                output.chunks,
                 0,
             ),
             Err(err) => {
                 // base_dir=None - 가상 경로라 줄일 기준이 없다(compiler::format_error 주석).
                 (
                     compiler::format_error(None, &entry, &entry_src, &err).into_bytes(),
+                    Vec::new(),
                     Vec::new(),
                     1,
                 )
@@ -150,6 +159,7 @@ pub unsafe extern "C" fn qb_compile(entry_ptr: *const u8, entry_len: usize) -> u
         let mut state = s.borrow_mut();
         state.out = out;
         state.res = res;
+        state.chunks = chunks;
         status
     })
 }
@@ -361,12 +371,31 @@ pub extern "C" fn qb_res_len() -> usize {
     STATE.with(|s| s.borrow().res.len())
 }
 
-/// 결과 슬롯을 덮어쓴다(실패 경로) - 리소스 목록도 함께 비운다.
+/// 마지막 성공 컴파일의 청크 수. 0이면 use lazy가 없거나 컴파일이 실패한 것이다.
+#[no_mangle]
+pub extern "C" fn qb_chunk_count() -> usize {
+    STATE.with(|s| s.borrow().chunks.len())
+}
+
+/// chunk번 청크 파일의 시작 주소. chunk는 `qb_chunk_count()`보다 작아야 한다.
+#[no_mangle]
+pub extern "C" fn qb_chunk_ptr(chunk: usize) -> *const u8 {
+    STATE.with(|s| s.borrow().chunks[chunk].as_ptr())
+}
+
+/// chunk번 청크 파일의 바이트 길이.
+#[no_mangle]
+pub extern "C" fn qb_chunk_len(chunk: usize) -> usize {
+    STATE.with(|s| s.borrow().chunks[chunk].len())
+}
+
+/// 결과 슬롯을 덮어쓴다(실패 경로) - 리소스 목록과 청크도 함께 비운다.
 fn set_out(bytes: Vec<u8>) {
     STATE.with(|s| {
         let mut state = s.borrow_mut();
         state.out = bytes;
         state.res.clear();
+        state.chunks.clear();
     });
 }
 
@@ -744,6 +773,67 @@ mod tests {
         add_file("broken.qubc", "component C { template {");
         assert_eq!(compile("broken.qubc").0, 1);
         assert!(resources().is_empty(), "실패 뒤엔 리소스가 비어야");
+    }
+
+    /// 청크 슬롯을 JS와 같은 방식(번호마다 ptr/len)으로 읽는다.
+    fn chunks() -> Vec<Vec<u8>> {
+        (0..qb_chunk_count())
+            .map(|i| unsafe { std::slice::from_raw_parts(qb_chunk_ptr(i), qb_chunk_len(i)) }.to_vec())
+            .collect()
+    }
+
+    /// `use lazy`로 가져온 컴포넌트가 있는 두 파일. Lazy는 자기 청크로 간다.
+    fn add_lazy_files() {
+        add_file(
+            "page.qubc",
+            r#"
+            use lazy Lazy from "./lazy.qubc"
+            component Page { template { div() { Lazy( /) } } }
+        "#,
+        );
+        add_file(
+            "lazy.qubc",
+            r#"component Lazy { template { p() { "lazy" } } }"#,
+        );
+    }
+
+    /// use lazy가 있으면 CLI처럼 청크를 나누고, 청크 슬롯에 컴파일러가 낸 청크 파일을 번호 순으로 둔다.
+    #[test]
+    fn lazy_compile_fills_chunk_slots() {
+        reset();
+        add_lazy_files();
+        assert_eq!(compile("page.qubc").0, 0);
+        let files: Vec<(String, String)> = STATE.with(|s| s.borrow().files.clone());
+        let want = compiler::compile_src("page.qubc", &files[0].1, &RegisteredFiles(&files))
+            .unwrap()
+            .chunks
+            .into_iter()
+            .map(|chunk| chunk.to_vec())
+            .collect::<Vec<_>>();
+        assert_eq!(want.len(), 1);
+        assert_eq!(chunks(), want);
+    }
+
+    /// use lazy가 없으면 청크 슬롯이 빈다.
+    #[test]
+    fn no_lazy_leaves_chunk_slots_empty() {
+        reset();
+        add_file("main.qubc", HELLO);
+        assert_eq!(compile("main.qubc").0, 0);
+        assert_eq!(qb_chunk_count(), 0);
+    }
+
+    /// 실패한 컴파일은 이전 성공의 청크를 남기지 않는다 - 리소스와 같은 이유다.
+    #[test]
+    fn failed_compile_clears_chunks() {
+        reset();
+        add_lazy_files();
+        assert_eq!(compile("page.qubc").0, 0);
+        assert_eq!(qb_chunk_count(), 1);
+
+        add_file("broken.qubc", "component C { template {");
+        assert_eq!(compile("broken.qubc").0, 1);
+        assert_eq!(qb_chunk_count(), 0, "실패 뒤엔 청크가 비어야");
     }
 
     /// alloc/free 왕복 - JS가 소스를 써넣는 경로. 받은 버퍼는 len만큼 쓰기 가능하고
