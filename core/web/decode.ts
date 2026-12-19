@@ -34,7 +34,7 @@ type TComponentDef = {
   codeOff: number;
   codeLen: number;
   // 코드가 있는 곳. null이면 이 모듈의 코드 영역, 숫자면 그 번호의 청크 - 그때 codeOff/codeLen은 그 청크의
-  // 코드 안에서의 구획이다(docs/lazy-load.draft.md).
+  // 코드 안에서의 구획이다(BYTECODE.md #4.1).
   codeChunk: number | null;
   // lazy def를 그리기 전에 받아야 할 청크 번호들. 코드가 청크에 있는 lazy def에서만 비어 있지 않다.
   lazyChunks: number[];
@@ -330,7 +330,7 @@ export const decode = (bytes: TQubleBytecode): TModule => {
   };
 };
 
-// 청크 파일에서 코드 바이트를 꺼낸다. Rust decode_chunk 대칭(docs/lazy-load.draft.md).
+// 청크 파일에서 코드 바이트를 꺼낸다. Rust decode_chunk 대칭(BYTECODE.md #4.1).
 export const decodeChunk = (bytes: Uint8Array): Uint8Array => {
   const r = new Reader(bytes);
   const magic = r.take(4);

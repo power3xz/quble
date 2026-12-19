@@ -51,7 +51,7 @@ pub struct CompileOutput {
     pub bytecode: Box<[u8]>,
     /// 인덱스 = 모듈 전역 resId, 값 = 리소스 정규화 경로.
     pub resources: Vec<String>,
-    /// 인덱스 = 청크 번호, 값 = 청크 파일 바이트. `use lazy`가 없으면 비어 있다(docs/lazy-load.draft.md).
+    /// 인덱스 = 청크 번호, 값 = 청크 파일 바이트. `use lazy`가 없으면 비어 있다(BYTECODE.md #4.1).
     pub chunks: Vec<Box<[u8]>>,
 }
 

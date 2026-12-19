@@ -255,7 +255,7 @@ fn put_ref(out: &mut Vec<u8>, value: &FieldValue) {
     }
 }
 
-/// 청크 파일 하나 - 헤더와 코드 바이트(docs/lazy-load.draft.md). def를 나누는 정보는 메인 모듈의
+/// 청크 파일 하나 - 헤더와 코드 바이트(BYTECODE.md #4.1). def를 나누는 정보는 메인 모듈의
 /// 컴포넌트 테이블에 있다.
 pub fn encode_chunk(code: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(4 + 2 + 4 + code.len());

@@ -99,7 +99,7 @@ pub struct CompDef {
     /// 코드 길이.
     pub code_len: u32,
     /// 코드가 있는 곳. None이면 이 모듈의 코드 영역, Some(k)면 k번 청크 - 그때 code_off/code_len은 그
-    /// 청크의 코드 안에서의 구획이다(docs/lazy-load.draft.md).
+    /// 청크의 코드 안에서의 구획이다(BYTECODE.md #4.1).
     pub code_chunk: Option<u16>,
     /// lazy def를 그리기 전에 받아야 할 청크 번호들. 코드가 청크에 있는 lazy def에서만 비어 있지 않다.
     pub lazy_chunks: Vec<u16>,

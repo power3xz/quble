@@ -1,5 +1,5 @@
 // 동적 로드 - use lazy로 나뉜 def를 RENDER하면 빈 자리를 열고 청크를 받아, 도착하면 그 자리에 그리는지 본다
-// (docs/lazy-load.draft.md "런타임").
+// (BYTECODE.md #4.1 "클라이언트 런타임").
 //
 // 픽스처(components/lazy_page.fixture.qubc)의 청크는 다섯이다 - LazyCard, LazyPanel, 둘이 공유하는 LazyBadge,
 // LazyPanel 안에서 다시 lazy로 쓰는 LazyInner, 슬롯 콘텐츠를 받는 LazyFrame. LazyCard는 바로 그리는 자리와 @for
