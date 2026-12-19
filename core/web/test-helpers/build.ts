@@ -45,6 +45,17 @@ export const buildFixture = (name: string): Uint8Array => {
 // buildFixture가 낸 .qubb 파일 경로. 바이트가 아니라 파일을 받는 도구(quble-ssr)에 넘긴다.
 export const fixtureQubbPath = (name: string): string => join(OUT_DIR, `${name}.fixture.qubb`);
 
+// 위와 같이 빌드하되 { qubb, resmap, chunks }를 돌려준다. chunks는 manifest의 chunks 경로를 청크 번호 순으로
+// 읽은 청크 파일 바이트다(use lazy가 없으면 빈 배열).
+export const buildFixtureWithChunks = (name: string) => {
+  const qubb = buildFixture(name);
+  const manifest = JSON.parse(readFileSync(join(OUT_DIR, `${name}.fixture.manifest.json`), "utf8"));
+  const chunks: Uint8Array[] = (manifest.chunks ?? []).map(
+    (path: string) => new Uint8Array(readFileSync(join(OUT_DIR, path))),
+  );
+  return { qubb, resmap: manifest.resources as string[], chunks };
+};
+
 // 위와 같이 빌드하되 { qubb, resmap }를 돌려준다. resmap은 manifest의 resources 배열
 // (<OUT_DIR>/<name>.fixture.manifest.json). manifest는 항상 생성되고, 리소스 없으면 빈 배열.
 export const buildFixtureWithResmap = (name: string) => {

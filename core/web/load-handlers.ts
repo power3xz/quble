@@ -2,6 +2,8 @@
 
 export type TManifest = {
   resources: string[];
+  // 청크 번호 -> 청크 파일 경로. use lazy가 없으면 필드가 없다.
+  chunks?: string[];
   handlers?: string;
 };
 

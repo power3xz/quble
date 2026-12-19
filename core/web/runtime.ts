@@ -7,15 +7,51 @@
 
 import type { TArrayInfo } from "./array-info.ts";
 import { attachBlock } from "./block.ts";
-import { decode, type TModule, type TQubleBytecode } from "./decode.ts";
+import { decode, decodeChunk, installChunk, type TModule, type TQubleBytecode } from "./decode.ts";
 import { createLeafStoreSubject } from "./leaf-store.ts";
 import { Pool } from "./pool-allocator.ts";
 import { RuntimeInterpreter } from "./runtime-interpreter.ts";
-import { nodesOf, plantRoot, type THandlers, VM } from "./vm.ts";
+import { nodesOf, plantRoot, type THandlers, type TLoadLazyChunks, VM } from "./vm.ts";
 
 // 다른 파일이 runtime.ts에서 가져다 쓰는 이름들.
 export { STORE } from "./scope.ts";
 export { leafCountOf, plantRoot, type THandlers } from "./vm.ts";
+
+// 청크 번호를 받아 그 청크 파일 바이트를 돌려준다. 어디서 어떻게 받을지(fetch, 번들, 디스크)는 호출자가 정한다.
+export type TFetchChunk = (chunk: number) => Promise<Uint8Array>;
+
+// fetchChunk를 주지 않았을 때. use lazy가 없는 qubb는 부를 일이 없다.
+const noChunks: TFetchChunk = (chunk) => Promise.reject(new Error(`no fetchChunk for chunk ${chunk}`));
+
+// lazy def 하나의 lazyChunks(그 def를 그리는 데 필요한 청크)를 받아 모듈에 설치하는 함수를 만든다. compile 하나에
+// 하나라 그 compile의 인스턴스가 모두 공유한다.
+//
+// 같은 청크는 한 번만 받는다. 실패한 청크는 chunkFetches에서 지워 다음 요청이 다시 받는다.
+//
+// 설치는 lazyChunks가 다 도착한 뒤 한꺼번에 한다. 하나씩 설치하면 def의 코드는 들어왔는데 그 def가 바로 호출하는
+// 하위 def의 청크(공유 청크)는 아직인 순간이 생기고, 그때 그 def를 RENDER하면 설치 안 된 코드를 해석한다.
+const chunkLoaderOf = (module: TModule, fetchChunk: TFetchChunk): TLoadLazyChunks => {
+  const chunkFetches = new Map<number, Promise<Uint8Array>>();
+  const installedChunks = new Set<number>();
+  const fetchChunkOnce = (chunk: number): Promise<Uint8Array> => {
+    let chunkCode = chunkFetches.get(chunk);
+    if (chunkCode === undefined) {
+      chunkCode = fetchChunk(chunk).then(decodeChunk);
+      chunkCode.catch(() => chunkFetches.delete(chunk));
+      chunkFetches.set(chunk, chunkCode);
+    }
+    return chunkCode;
+  };
+  return async (lazyChunks: number[]): Promise<void> => {
+    const lazyChunkCodes = await Promise.all(lazyChunks.map(fetchChunkOnce));
+    lazyChunks.forEach((chunk, i) => {
+      if (!installedChunks.has(chunk)) {
+        installChunk(module, chunk, lazyChunkCodes[i]);
+        installedChunks.add(chunk);
+      }
+    });
+  };
+};
 
 // ── 공개 API ─────────────────────────────────────────────────────────
 // qubb 바이트를 디코드해 blueprintOf(compId)를 돌려준다.
@@ -26,12 +62,14 @@ export { leafCountOf, plantRoot, type THandlers } from "./vm.ts";
 //
 // @param bytes  qubb 바이트
 // @param resources resId -> URL 매핑(LOAD_RES가 <link>로 삽입). manifest.resources. 없으면 로드 생략.
+// @param fetchChunk 청크 번호 -> 청크 파일 바이트. use lazy로 나뉜 def를 그릴 때 부른다. 없으면 청크를 못 받는다.
 // @returns      blueprintOf: (compId) => Blueprint
-export const compile = (bytes: TQubleBytecode, resources: string[] = []) => {
+export const compile = (bytes: TQubleBytecode, resources: string[] = [], fetchChunk: TFetchChunk = noChunks) => {
   const module = decode(bytes);
   // LOAD_RES dedup 집합은 compile 단위 - 이 compile에서 나온 모든 blueprint/인스턴스가 공유하되,
   // 다른 compile(다른 렌더 세션)은 깨끗한 Set으로 시작한다.
   const loadedHrefs = new Set();
+  const loadLazyChunks = chunkLoaderOf(module, fetchChunk);
   return (compId: number) =>
     (rootValue: unknown, handlers: THandlers = {}) => {
       // @for가 순회하는 배열마다 요소 leaf 위치(entries). 요소 추가/제거 시 참조. free는 빈 칸 인덱스(freelist).
@@ -39,7 +77,7 @@ export const compile = (bytes: TQubleBytecode, resources: string[] = []) => {
       // rootValue를 루트 props 타입대로 store에 펴 심고(고정부 연속 + 배열 요소는 뒤로), 각 루트
       // 슬롯의 base leafIndex를 rootFlat([STORE, base, ...])으로 얻는다. 배열 요소는 arrayPool에 등록된다.
       const planted = plantRoot(module, rootValue, arrayPool);
-      return instantiate(module, resources, loadedHrefs, compId, handlers, planted, arrayPool);
+      return instantiate(module, resources, loadedHrefs, compId, handlers, planted, arrayPool, loadLazyChunks);
     };
 };
 
@@ -53,9 +91,20 @@ export const instantiate = (
   handlers: THandlers,
   { leaves, rootFlat }: { leaves: unknown[]; rootFlat: number[] },
   arrayPool: Pool<TArrayInfo>,
+  loadLazyChunks: TLoadLazyChunks,
 ) => {
   // rootFlat은 plantRoot가 준 [STORE, base, ...] - 루트 슬롯은 정의상 전부 외부 데이터 바인딩이라 STORE.
-  const vm = new VM(module, handlers, resources, loadedHrefs, leaves, arrayPool, rootFlat, new RuntimeInterpreter());
+  const vm = new VM(
+    module,
+    handlers,
+    resources,
+    loadedHrefs,
+    leaves,
+    arrayPool,
+    rootFlat,
+    new RuntimeInterpreter(),
+    loadLazyChunks,
+  );
   const { store, graph, blockPool } = vm;
   // 루트 anchor 주석은 인스턴스 노드의 맨 앞에 선다.
   const rootBlockNode = vm.openRootBlock();

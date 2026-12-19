@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { before, test } from "node:test";
 import type { THandlers } from "./runtime.ts";
 import { mount, mountFromUrl } from "./runtime-entry.ts";
-import { buildFixture } from "./test-helpers/build.ts";
+import { buildFixture, buildFixtureWithChunks } from "./test-helpers/build.ts";
 import "./test-helpers/dom.ts";
 
 let qubb: Uint8Array;
@@ -76,6 +76,39 @@ test("mountFromUrl은 manifest를 심어 두지 않았으면 manifest와 qubb를
     assert.deepEqual(asked, ["./app.manifest.json", "./app.qubb"]);
     assert.notEqual(container.querySelector("button"), null);
   });
+});
+
+test("mountFromUrl은 lazy 자리를 그릴 때 manifest의 chunks 경로를 qubb 기준 URL로 받는다", async () => {
+  const lazy = buildFixtureWithChunks("lazy_page");
+  const chunkPaths = lazy.chunks.map((_, chunk) => `res/c${chunk}.chunk.qubb`);
+  const chunkUrls = chunkPaths.map((path) => `http://localhost/${path}`);
+  const realFetch = globalThis.fetch;
+  const asked: string[] = [];
+  globalThis.fetch = (async (url: string) => {
+    asked.push(url);
+    const bytes = url === "./app.qubb" ? lazy.qubb : lazy.chunks[chunkUrls.indexOf(url)];
+    return {
+      ok: true,
+      arrayBuffer: async () => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength),
+    };
+  }) as unknown as typeof fetch;
+  (globalThis as { location?: unknown }).location = { href: "http://localhost/" };
+  (globalThis as { __qubleManifests?: unknown }).__qubleManifests = {
+    "./app.manifest.json": { resources: [], chunks: chunkPaths },
+  };
+  try {
+    const container = containerOf();
+    await mountFromUrl("./app.qubb", container, { show: false, title: "t", count: 0, rows: [] });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    // 바로 그리는 LazyCard의 청크와 공유 청크(LazyBadge) 둘을 받는다.
+    const askedChunks = asked.slice(1);
+    assert.equal(askedChunks.length, 2);
+    assert.ok(askedChunks.every((url) => chunkUrls.includes(url)));
+    assert.notEqual(container.querySelector(".card"), null);
+  } finally {
+    globalThis.fetch = realFetch;
+    delete (globalThis as { __qubleManifests?: unknown }).__qubleManifests;
+  }
 });
 
 test("mountFromUrl은 manifest를 심어 두었으면 manifest를 fetch하지 않는다", async () => {

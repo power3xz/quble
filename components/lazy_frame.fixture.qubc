@@ -1,0 +1,6 @@
+// lazy_page가 슬롯 콘텐츠를 넘겨 lazy로 쓰는 틀 - 청크가 도착해 그릴 때 부모가 넘긴 콘텐츠를 그 자리에 넣는다.
+component LazyFrame {
+  template {
+    div(class="frame") { @slot() }
+  }
+}

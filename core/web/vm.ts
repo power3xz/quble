@@ -510,6 +510,12 @@ export type TInterpreter = {
   ): TBuiltNodes;
 };
 
+// lazy def의 lazyChunks(그 def를 그리는 데 필요한 청크)를 받아 모듈에 설치한다. 다 설치하면 resolve한다.
+export type TLoadLazyChunks = (lazyChunks: number[]) => Promise<void>;
+
+// loadLazyChunks를 주지 않은 VM(resume, 테스트 도구)의 것. lazy def를 RENDER하면 받지 못하고 빈 자리로 남는다.
+const noLazyChunks: TLoadLazyChunks = () => Promise.reject(new Error("no chunk loader"));
+
 // 해체된 인스턴스의 destroy가 되는 함수. 아무것도 잡지 않는다.
 const noop = (): void => {};
 
@@ -544,7 +550,6 @@ const snapshotOf = (module: TModule, store: TLeafStoreSubject, arrayPool: Pool<T
 // 맡긴다. 호출마다 다른 값(code/pc/가지 등)은 파라미터로 남기고, 인스턴스 내내 같은 값만 필드로 올린다.
 export class VM {
   module: TModule;
-  code: Uint8Array;
   handlers: THandlers;
   resources: string[];
   loadedHrefs: Set<unknown>;
@@ -560,6 +565,13 @@ export class VM {
   rootScope: TScope;
   // 지금 바이트코드를 읽는 해석기. 해석기는 VM을 가리키지 않는다(VM -> 해석기, 한 방향).
   interpreter: TInterpreter;
+  loadLazyChunks: TLoadLazyChunks;
+
+  // 모듈의 코드 전체. 청크를 설치하면 module.code가 새 버퍼로 바뀌고, 같은 compile의 다른 인스턴스가 설치했을
+  // 수도 있어 필드에 잡아 두지 않고 매번 module에서 읽는다. 설치는 비동기라 interpret 한 번 안에서는 바뀌지 않는다.
+  get code(): Uint8Array {
+    return this.module.code;
+  }
 
   // ── 이벤트 위임(인터프리터 격리) ──────────────────────────────────
   // element마다 addEventListener를 다는 대신(부하 시 리스너 클로저가 노드 수만큼 쌓인다),
@@ -574,7 +586,7 @@ export class VM {
   installedDelegates = new Map<string, EventListener>();
 
   // ── 끝 마커 스캔 캐시 ────────────────────────────────────────────
-  // code는 인스턴스 내내 불변이라 스캔 결과가 pc마다 고정. @for 회차/@if lazyBuild가 같은
+  // code는 청크 설치로 끝에 덧붙기만 하고 이미 있는 바이트는 안 바뀌어 스캔 결과가 pc마다 고정. @for 회차/@if lazyBuild가 같은
   // IF/FOR 지점을 회차 수만큼 재해석하며 매번 몸체를 재스캔하는 낭비를 없앤다. 키는 시작 pc.
   forEndCache = new Map<number, number>();
   // globalExprIndex -> 식의 level(expr-level.ts). VM을 만들 때 모든 def의 식을 한 번에 구한다.
@@ -595,9 +607,9 @@ export class VM {
     arrayPool: Pool<TArrayInfo>,
     rootScope: TScope,
     interpreter: TInterpreter,
+    loadLazyChunks: TLoadLazyChunks = noLazyChunks,
   ) {
     this.module = module;
-    this.code = module.code;
     this.handlers = handlers;
     this.resources = resources;
     this.loadedHrefs = loadedHrefs;
@@ -617,6 +629,7 @@ export class VM {
     this.blockPool = new Pool();
     this.rootScope = rootScope;
     this.interpreter = interpreter;
+    this.loadLazyChunks = loadLazyChunks;
   }
 
   // 지금의 해석기에 맡긴다. lazy build와 @for grow 클로저가 이것을 불러, 만들어진 시점이 아니라
@@ -1007,6 +1020,80 @@ export class VM {
     ifBlock.shownIndex = shownIndex;
 
     return ifEndPc + 1; // IF_END 마커 소비 - if 블록 다음 pc
+  };
+
+  // 코드가 아직 청크에 있는 def(lazy def)를 RENDER한 자리를 연다. 자리는 조건이 없는 @if 블록이다 - else 가지는
+  // 빈 채로 처음부터 보이고, then 가지는 lazyBuild로 자식 def를 해석한다. lazyChunks가 다 설치되면 then으로 바꾼다.
+  //
+  // 도착했을 때
+  //   - 블록이 그사이 반납됐으면(@for 행 제거, 인스턴스 해체) 아무것도 안 한다. 풀의 그 자리에 같은 블록 객체가
+  //     있는지로 본다 - 반납된 자리는 비거나 다른 블록이 다시 쓴다.
+  //   - 자리가 지금 붙어 있으면 then을 켠다.
+  //   - 부모 @if가 꺼져 떼어져 있으면 shownIndex만 then으로 바꿔 둔다. 부모가 다시 붙을 때 attachBranch가 그
+  //     시점 값으로 만든다.
+  // 받기에 실패하면 빈 자리로 두고 console.error를 남긴다.
+  //
+  // 인자는 OP_RENDER가 자식을 바로 해석할 때 넘기는 것과 같다. walkStacks는 @if처럼 스냅샷해 둔다. 슬롯 콘텐츠의
+  // 구독은 then 가지에 싣는다 - 콘텐츠를 쓴 부모 가지는 이미 붙어 구독을 마쳤다.
+  openLazyRender = (
+    childCompId: number,
+    argumentSourcePairs: TScope,
+    pathPrefix: string,
+    walkStacks: TWalkStacks,
+    slotPlaceholderContents: (TSlotPlaceholderContent | undefined)[],
+    branchBlockNode: number,
+    anchor: Comment,
+  ): void => {
+    const ifBlockNode = appendIfBlock(this.blockPool, this.graph, branchBlockNode, NO_EDGE_START, anchor);
+    const ifBlock = this.blockOf(ifBlockNode);
+    const thenBlockNode = childAt(this.graph, ifBlockNode, THEN_INDEX);
+    const elseBlockNode = childAt(this.graph, ifBlockNode, ELSE_INDEX);
+    const thenBranch = this.blockOf(thenBlockNode);
+    const elseBranch = this.blockOf(elseBlockNode);
+    const stacks = snapshotStacks(walkStacks);
+    const loopIndexBase = walkStacks.loopIndexStack.length / 2;
+
+    thenBranch.lazyBuild = () => {
+      const childDef = this.module.defs[childCompId];
+      const contents = slotPlaceholderContents.map(
+        (content) => content && { ...content, branchBlockNode: thenBlockNode },
+      );
+      stacks.scopeUidStack.push(this.allocScopeUid(NO_PARENT_SCOPE_UID, thenBlockNode));
+      thenBranch.nodes = nodesOf(
+        this.interpret(
+          argumentSourcePairs,
+          childCompId,
+          childDef.codeOff,
+          childDef.codeOff + childDef.codeLen,
+          thenBlockNode,
+          pathPrefix,
+          loopIndexBase,
+          stacks,
+          contents,
+        ),
+      );
+      stacks.scopeUidStack.pop();
+    };
+    elseBranch.built = true;
+    ifBlock.shownIndex = ELSE_INDEX;
+
+    this.loadLazyChunks(this.module.defs[childCompId].lazyChunks).then(
+      () => {
+        if (this.blockPool.entries[ifBlockNode] !== ifBlock) {
+          return;
+        }
+        if (elseBranch.attached) {
+          activateIf(this.store, this.graph, this.blockPool, ifBlockNode, THEN_INDEX);
+          this.notifyChangedNodes();
+          return;
+        }
+        ifBlock.shownIndex = THEN_INDEX;
+      },
+      (error) => {
+        const name = this.module.constpool[this.module.defs[childCompId].nameConstIndex];
+        console.error(`quble: 컴포넌트 ${name}의 청크를 받지 못했습니다.`, error);
+      },
+    );
   };
 
   // @if 조건 칸 구독을 부모 가지에 실어, 조건이 바뀌면 then/else 가지를 켠다. 조건 칸이 없으면(-1, CONST 조건)

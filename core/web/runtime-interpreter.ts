@@ -665,6 +665,22 @@ export class RuntimeInterpreter {
           // 자식이 되고 같은 blockPool에 append된다(번호 전역 유일).
           // 자식 루트 블록 없음 - 자식 직속 노드는 fragment로 모여 RENDER 위치에 붙는다.
           const childDef = vm.module.defs[childCompId];
+          // 코드가 아직 청크에 있으면(use lazy) 빈 자리만 열고, 청크가 도착하면 그 자리에 그린다.
+          if (childDef.codeChunk !== null) {
+            const anchor = document.createComment("");
+            nodeTop().appendChild(anchor);
+            vm.openLazyRender(
+              childCompId,
+              childArgumentSourcePairs,
+              // biome-ignore lint/style/noNonNullAssertion: 아래 바로 해석하는 경우와 같다
+              childPrefix!,
+              walkStacks,
+              childSlotPlaceholderContents,
+              startBranchBlockNode,
+              anchor,
+            );
+            break;
+          }
           walkStacks.scopeUidStack.push(vm.allocScopeUid(NO_PARENT_SCOPE_UID, startBranchBlockNode));
           const childFragment = this.interpret(
             vm,

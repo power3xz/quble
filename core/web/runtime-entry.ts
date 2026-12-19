@@ -4,7 +4,7 @@
 import type { TQubleBytecode } from "./decode.ts";
 import { loadHandlers } from "./load-handlers.ts";
 import { loadManifest } from "./load-manifest.ts";
-import { compile, type THandlers } from "./runtime.ts";
+import { compile, type TFetchChunk, type THandlers } from "./runtime.ts";
 
 export type { TQubleBytecode } from "./decode.ts";
 export { loadHandlers } from "./load-handlers.ts";
@@ -17,6 +17,7 @@ type TMountOptions = {
   data: unknown;
   handlers?: THandlers;
   resources?: string[];
+  fetchChunk?: TFetchChunk;
 };
 
 /**
@@ -25,15 +26,16 @@ type TMountOptions = {
  * 펴 심고(plant) container의 기존 자식을 인스턴스 노드로 바꾼다.
  * @param bytes      qubb 바이트
  * @param container  마운트 대상 DOM 요소
- * @param options    data 루트 props 초기값 객체, handlers 핸들러 맵(없으면 {}), resources LOAD_RES가 <link>로 삽입할 절대 URL(없으면 로드 생략)
+ * @param options    data 루트 props 초기값 객체, handlers 핸들러 맵(없으면 {}), resources LOAD_RES가 <link>로 삽입할 절대 URL(없으면 로드 생략),
+ *                   fetchChunk 청크 번호 -> 청크 파일 바이트(use lazy 자리를 그릴 때 부른다)
  * @returns          인스턴스({ nodes, store, destroy, ... }) - store로 반응성을 건다.
  */
 export const mount = (
   bytes: TQubleBytecode,
   container: Element,
-  { data, handlers = {}, resources = [] }: TMountOptions,
+  { data, handlers = {}, resources = [], fetchChunk }: TMountOptions,
 ) => {
-  const inst = compile(bytes, resources)(0)(data, handlers);
+  const inst = compile(bytes, resources, fetchChunk)(0)(data, handlers);
   container.replaceChildren(...inst.nodes);
   return inst;
 };
@@ -58,5 +60,14 @@ export const mountFromUrl = async (qubbUrl: string, rootEl: Element, data: unkno
 
   // 리소스 경로(res/...)를 qubb origin 기준 절대 URL로. LOAD_RES가 <link>로 삽입한다.
   const resources = manifest.resources.map((path) => new URL(path, base).href);
-  return mount(new Uint8Array(bytesBuf), rootEl, { data, handlers, resources });
+  // 청크 경로(res/...)도 같은 기준으로 바꿔, lazy 자리를 그릴 때 그 청크를 받는다.
+  const chunkUrls = (manifest.chunks ?? []).map((path) => new URL(path, base).href);
+  const fetchChunk = async (chunk: number) => {
+    const response = await fetch(chunkUrls[chunk]);
+    if (!response.ok) {
+      throw new Error(`${chunkUrls[chunk]} ${response.status}`);
+    }
+    return new Uint8Array(await response.arrayBuffer());
+  };
+  return mount(new Uint8Array(bytesBuf), rootEl, { data, handlers, resources, fetchChunk });
 };

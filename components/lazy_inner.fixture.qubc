@@ -1,0 +1,7 @@
+// LazyPanel 안에서 다시 lazy로 쓰는 컴포넌트 - 바깥 청크가 도착한 뒤 자기 청크를 받는다.
+component LazyInner {
+  props { count: number }
+  template {
+    p(class="inner") { ${count} }
+  }
+}

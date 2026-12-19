@@ -326,3 +326,33 @@ export const decode = (bytes: TQubleBytecode): TModule => {
     exprInputs: globalExprInputs,
   };
 };
+
+// 청크 파일에서 코드 바이트를 꺼낸다. Rust decode_chunk 대칭(docs/lazy-load.draft.md).
+export const decodeChunk = (bytes: Uint8Array): Uint8Array => {
+  const r = new Reader(bytes);
+  const magic = r.take(4);
+  if (!(magic[0] === 0x51 && magic[1] === 0x42 && magic[2] === 0x43 && magic[3] === 0x00)) {
+    throw new Error("bad chunk magic"); // "QBC\0"
+  }
+  const version = r.u16();
+  if (version !== 0) {
+    throw new Error(`bad chunk version ${version}`);
+  }
+  return r.take(r.u32());
+};
+
+// chunk번 청크의 코드를 모듈 코드 뒤에 이어 붙이고, 그 청크에 든 def들이 붙인 자리를 가리키게 한다. Rust
+// Module::install_chunk 대칭. 코드 버퍼를 새로 만들므로 module.code를 미리 잡아 둔 쪽은 다시 읽어야 한다.
+export const installChunk = (module: TModule, chunk: number, code: Uint8Array): void => {
+  const base = module.code.length;
+  const joined = new Uint8Array(base + code.length);
+  joined.set(module.code);
+  joined.set(code, base);
+  module.code = joined;
+  for (const def of module.defs) {
+    if (def.codeChunk === chunk) {
+      def.codeOff += base;
+      def.codeChunk = null;
+    }
+  }
+};
