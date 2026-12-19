@@ -10,6 +10,7 @@
 import assert from "node:assert/strict";
 import { before, test } from "node:test";
 import { decode } from "./decode.ts";
+import { resume } from "./resume.ts";
 import { compile, type THandlers } from "./runtime.ts";
 import { buildFixtureWithChunks } from "./test-helpers/build.ts";
 import { mount } from "./test-helpers/dom.ts";
@@ -258,6 +259,60 @@ test("SSR은 lazy 자리까지 그리고, 그린 lazy 컴포넌트가 받을 청
   host.innerHTML = shown.html;
   assert.deepEqual(textsOf(host, ".inner"), ["9"], "중첩 lazy까지 그린다");
   assert.deepEqual(shown.chunks, lazyChunksOf("LazyCard", "LazyPanel", "LazyInner"));
+});
+
+// SSR HTML을 문서에 붙인 호스트와, SSR이 그린 lazy 컴포넌트가 받을 청크 번호를 돌려준다.
+const ssrHostOf = (data: typeof DATA) => {
+  const ssr = renderSsr("lazy_page", fixture.resmap, data);
+  const host = document.createElement("div");
+  host.innerHTML = ssr.html;
+  document.body.replaceChildren(host);
+  return { host, ssrChunkNumbers: ssr.chunks };
+};
+
+// 청크 번호 -> 청크 파일 바이트. resume에 넘기는 SSR이 사용한 청크다.
+const ssrChunksOf = (chunkNumbers: number[]) => new Map(chunkNumbers.map((chunk) => [chunk, fixture.chunks[chunk]]));
+
+test("SSR이 사용한 청크를 넘겨 resume하면 청크를 다시 요청하지 않고 SSR 노드를 그대로 쓴다", () => {
+  const data = { ...DATA, show: true, count: 9 };
+  const { host, ssrChunkNumbers } = ssrHostOf(data);
+  const ssrCard = host.querySelector(".card");
+  const ssrInner = host.querySelector(".inner");
+  const server = chunkServer();
+  const inst = resume(fixture.qubb, fixture.resmap, server.fetchChunk, ssrChunksOf(ssrChunkNumbers))(0)(
+    data,
+    {},
+    {
+      resumeFrom: host,
+    },
+  );
+  assert.equal(server.requested.length, 0);
+  assert.equal(host.querySelector(".card"), ssrCard, "lazy 자리의 SSR 노드를 그대로 쓴다");
+  assert.equal(host.querySelector(".inner"), ssrInner, "중첩 lazy도");
+
+  inst.store.set(COUNT, 10);
+  assert.deepEqual(textsOf(host, ".inner"), ["10"]);
+});
+
+test("resume한 뒤 SSR 때 꺼져 있던 lazy 자리는 그릴 때 청크를 받는다", async () => {
+  const { host, ssrChunkNumbers } = ssrHostOf(DATA);
+  const server = chunkServer();
+  const inst = resume(fixture.qubb, fixture.resmap, server.fetchChunk, ssrChunksOf(ssrChunkNumbers))(0)(
+    DATA,
+    {},
+    {
+      resumeFrom: host,
+    },
+  );
+  inst.store.set(FRAMED, true);
+  assert.equal(server.requested.length, 1, "LazyFrame 청크만");
+  await server.release();
+  assert.deepEqual(textsOf(host, ".frame .slotted"), ["t"]);
+});
+
+test("SSR이 사용한 청크 없이 resume하면 어느 컴포넌트의 청크가 없는지 알리고 throw한다", () => {
+  const { host } = ssrHostOf(DATA);
+  assert.throws(() => resume(fixture.qubb, fixture.resmap)(0)(DATA, {}, { resumeFrom: host }), /LazyCard/);
 });
 
 test("도착한 뒤 그린 컴포넌트의 이벤트는 fullname으로 핸들러를 부르고, CSS는 그때 로드된다", async () => {

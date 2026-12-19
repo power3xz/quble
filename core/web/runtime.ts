@@ -21,18 +21,18 @@ export { leafCountOf, plantRoot, type THandlers } from "./vm.ts";
 export type TFetchChunk = (chunk: number) => Promise<Uint8Array>;
 
 // fetchChunk를 주지 않았을 때. use lazy가 없는 qubb는 부를 일이 없다.
-const noChunks: TFetchChunk = (chunk) => Promise.reject(new Error(`no fetchChunk for chunk ${chunk}`));
+export const noChunks: TFetchChunk = (chunk) => Promise.reject(new Error(`no fetchChunk for chunk ${chunk}`));
 
-// lazy def 하나의 lazyChunks(그 def를 그리는 데 필요한 청크)를 받아 모듈에 설치하는 함수를 만든다. compile 하나에
-// 하나라 그 compile의 인스턴스가 모두 공유한다.
+// lazy def 하나의 lazyChunks(그 def를 그리는 데 필요한 청크)를 받아 모듈에 설치하는 함수를 만든다. compile(또는
+// resume) 하나에 하나라 그 인스턴스가 모두 공유한다.
 //
-// 같은 청크는 한 번만 받는다. 실패한 청크는 chunkFetches에서 지워 다음 요청이 다시 받는다.
+// 이미 설치된 청크는 받지 않는다(resume이 SSR이 사용한 청크를 먼저 설치한다). 같은 청크는 한 번만 받는다. 실패한
+// 청크는 chunkFetches에서 지워 다음 요청이 다시 받는다.
 //
 // 설치는 lazyChunks가 다 도착한 뒤 한꺼번에 한다. 하나씩 설치하면 def의 코드는 들어왔는데 그 def가 바로 호출하는
 // 하위 def의 청크(공유 청크)는 아직인 순간이 생기고, 그때 그 def를 RENDER하면 설치 안 된 코드를 해석한다.
-const chunkLoaderOf = (module: TModule, fetchChunk: TFetchChunk): TLoadLazyChunks => {
+export const chunkLoaderOf = (module: TModule, fetchChunk: TFetchChunk): TLoadLazyChunks => {
   const chunkFetches = new Map<number, Promise<Uint8Array>>();
-  const installedChunks = new Set<number>();
   const fetchChunkOnce = (chunk: number): Promise<Uint8Array> => {
     let chunkCode = chunkFetches.get(chunk);
     if (chunkCode === undefined) {
@@ -43,11 +43,13 @@ const chunkLoaderOf = (module: TModule, fetchChunk: TFetchChunk): TLoadLazyChunk
     return chunkCode;
   };
   return async (lazyChunks: number[]): Promise<void> => {
-    const lazyChunkCodes = await Promise.all(lazyChunks.map(fetchChunkOnce));
-    lazyChunks.forEach((chunk, i) => {
+    const { installedChunks } = module;
+    const chunksToFetch = lazyChunks.filter((chunk) => !installedChunks.has(chunk));
+    const fetchedChunkCodes = await Promise.all(chunksToFetch.map(fetchChunkOnce));
+    // 기다리는 동안 같은 청크를 기다리던 다른 lazy def가 먼저 설치했을 수 있다.
+    chunksToFetch.forEach((chunk, i) => {
       if (!installedChunks.has(chunk)) {
-        installChunk(module, chunk, lazyChunkCodes[i]);
-        installedChunks.add(chunk);
+        installChunk(module, chunk, fetchedChunkCodes[i]);
       }
     });
   };

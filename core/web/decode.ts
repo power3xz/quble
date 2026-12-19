@@ -60,6 +60,8 @@ export type TModule = {
   exprBytes: Uint8Array[];
   // globalExprIndex -> 식의 입력. defs[].exprInputs와 달리 삼항 피연산자와 계산 식 입력의 식 번호가 globalExprIndex다.
   exprInputs: TExprInputs[];
+  // 설치한 청크 번호. installChunk가 넣는다.
+  installedChunks: Set<number>;
 };
 
 class Reader {
@@ -324,6 +326,7 @@ export const decode = (bytes: TQubleBytecode): TModule => {
     globalExprBase,
     exprBytes,
     exprInputs: globalExprInputs,
+    installedChunks: new Set(),
   };
 };
 
@@ -349,6 +352,7 @@ export const installChunk = (module: TModule, chunk: number, code: Uint8Array): 
   joined.set(module.code);
   joined.set(code, base);
   module.code = joined;
+  module.installedChunks.add(chunk);
   for (const def of module.defs) {
     if (def.codeChunk === chunk) {
       def.codeOff += base;

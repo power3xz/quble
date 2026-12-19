@@ -3,12 +3,12 @@
 
 import type { TQubleBytecode } from "./decode.ts";
 import { loadHandlers } from "./load-handlers.ts";
-import { loadManifest } from "./load-manifest.ts";
+import { fetchChunkFrom, loadManifest } from "./load-manifest.ts";
 import { compile, type TFetchChunk, type THandlers } from "./runtime.ts";
 
 export type { TQubleBytecode } from "./decode.ts";
 export { loadHandlers } from "./load-handlers.ts";
-export { loadManifest } from "./load-manifest.ts";
+export { fetchChunkFrom, loadManifest } from "./load-manifest.ts";
 // 이 번들이 런타임을 통째로 담으므로 compile도 함께 내보낸다 - 바이트코드를 이미 손에 든 쪽은
 // mount의 fetch 단계 없이 이것만 있으면 된다.
 export { compile, type THandlers } from "./runtime.ts";
@@ -60,14 +60,7 @@ export const mountFromUrl = async (qubbUrl: string, rootEl: Element, data: unkno
 
   // 리소스 경로(res/...)를 qubb origin 기준 절대 URL로. LOAD_RES가 <link>로 삽입한다.
   const resources = manifest.resources.map((path) => new URL(path, base).href);
-  // 청크 경로(res/...)도 같은 기준으로 바꿔, lazy 자리를 그릴 때 그 청크를 받는다.
-  const chunkUrls = (manifest.chunks ?? []).map((path) => new URL(path, base).href);
-  const fetchChunk = async (chunk: number) => {
-    const response = await fetch(chunkUrls[chunk]);
-    if (!response.ok) {
-      throw new Error(`${chunkUrls[chunk]} ${response.status}`);
-    }
-    return new Uint8Array(await response.arrayBuffer());
-  };
+  // lazy 자리를 그릴 때 manifest의 청크를 같은 기준의 URL로 받는다.
+  const fetchChunk = fetchChunkFrom(manifest, base);
   return mount(new Uint8Array(bytesBuf), rootEl, { data, handlers, resources, fetchChunk });
 };
