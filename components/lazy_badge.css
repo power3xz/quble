@@ -1,0 +1,11 @@
+/* lazy_badge 픽스처의 배지. LazyCard와 LazyPanel이 함께 쓰는 공유 청크에 있어, 둘 중 먼저 그리는 쪽과 함께
+   로드된다. */
+.badge {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 0 6px;
+  border-radius: 8px;
+  background: #444;
+  color: #fff;
+  font-size: 11px;
+}

@@ -1,5 +1,6 @@
 // 동적 로드 픽스처의 루트. LazyCard는 바로 그리는 자리와 @for 행마다, LazyPanel은 @if 안에서 쓴다. LazyFrame에는
 // 슬롯 콘텐츠를 넘기고, LazySlotHost에는 lazy 컴포넌트(LazyInner)를 슬롯 콘텐츠로 넘긴다.
+use "./lazy_page.css"
 use lazy LazyCard from "./lazy_card.fixture.qubc"
 use lazy LazyPanel from "./lazy_panel.fixture.qubc"
 use lazy LazyFrame from "./lazy_frame.fixture.qubc"
@@ -8,10 +9,20 @@ use LazySlotHost from "./lazy_slot_host.fixture.qubc"
 
 component LazyPage {
   props { show: bool, title: string, count: number, framed: bool, hosted: bool, rows: string[] }
-  events { DEL({ rows }) }
+  events {
+    DEL({ rows })
+    TOGGLE_SHOW({ show })
+    TOGGLE_FRAMED({ framed })
+    TOGGLE_HOSTED({ hosted })
+  }
   template {
     div(class="page") {
-      button(class="del" @click:DEL) { "-" }
+      div(class="toolbar") {
+        button(class="del" @click:DEL) { "첫 행 지우기" }
+        button(@click:TOGGLE_SHOW) { "LazyPanel 켜기/끄기" }
+        button(@click:TOGGLE_FRAMED) { "LazyFrame 켜기/끄기" }
+        button(@click:TOGGLE_HOSTED) { "LazySlotHost 켜기/끄기" }
+      }
       LazyCard(title={title} /)
       @if (show) {
         LazyPanel(count={count} /)

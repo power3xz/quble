@@ -316,7 +316,7 @@ test("SSR이 사용한 청크 없이 resume하면 어느 컴포넌트의 청크�
 });
 
 test("도착한 뒤 그린 컴포넌트의 이벤트는 fullname으로 핸들러를 부르고, CSS는 그때 로드된다", async () => {
-  const href = fixture.resmap[0];
+  const href = fixture.resmap.find((path) => path.includes("lazy_card")) as string;
   for (const link of document.head.querySelectorAll(`link[href="${href}"]`)) {
     link.remove(); // 앞 테스트가 넣은 같은 CSS
   }

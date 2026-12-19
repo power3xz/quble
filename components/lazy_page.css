@@ -1,0 +1,44 @@
+/* lazy_page 픽스처의 메인 컴포넌트(LazyPage, LazySlotHost) 스타일. 처음부터 로드된다. lazy 컴포넌트는 저마다 자기
+   CSS(lazy_card.css 등)를 써서 그 청크가 도착해 그릴 때 로드된다. 상자마다 ::before로 컴포넌트 이름을 단다. */
+.page {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-width: 480px;
+  padding: 16px;
+  font: 14px/1.4 sans-serif;
+}
+
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.toolbar button {
+  padding: 2px 10px;
+}
+
+.host {
+  padding: 8px 12px;
+  border: 1px solid #4a9a4a;
+  border-radius: 6px;
+  background: #eef7ee;
+}
+
+.host::before {
+  content: "LazySlotHost (lazy 아님)";
+  display: block;
+  margin-bottom: 4px;
+  font-size: 11px;
+  color: #666;
+}
+
+ul {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
