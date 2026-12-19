@@ -4,8 +4,8 @@
 import { dirname, resolve } from "node:path";
 import type { TSourceFiles } from "quble-wasm-compiler/wasm-compiler.ts";
 
-// `use "./x.css"` / `use Name from "./x.qubc"` - 둘 다 등록해야 한다(css도 loader를 탄다).
-const USE = /^\s*use\s+(?:\w+\s+from\s+)?"([^"]+)"/gm;
+// `use "./x.css"` / `use [lazy] A, B from "./x.qubc"` - 둘 다 등록해야 한다(css도 loader를 탄다).
+const USE = /^\s*use\s+(?:(?:lazy\s+)?\w+(?:\s*,\s*\w+)*\s+from\s+)?"([^"]+)"/gm;
 
 /** 절대경로의 소스를 읽는다. 없거나 못 읽으면 null. */
 export type TReadSource = (absolutePath: string) => string | null;
